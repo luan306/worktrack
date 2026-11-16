@@ -73,6 +73,16 @@ services:
             - ./backend/uploads:/app/src/uploads
         expose:
             - "3001" # chỉ expose nội bộ trong network Docker, không ra ngoài trực tiếp
+        # Khi cập nhật: Docker gửi SIGTERM rồi chờ chừng này mới giết hẳn. Backend dùng tối đa 10s để trả lời nốt
+        # các request đang chạy (server.js → gracefulShutdown) — mặc định của Docker chỉ 10s, sát quá.
+        stop_grace_period: 15s
+        # "docker compose ps" hiện healthy / unhealthy — biết bản mới đã thật sự chạy được chưa
+        healthcheck:
+            test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3001/health"]
+            interval: 10s
+            timeout: 3s
+            start_period: 20s
+            retries: 3
 
     frontend:
         logging: *default-logging

@@ -5,6 +5,7 @@ import api from '../../api/client';
 import { C, FONT_SANS, FONT_MONO, addDays, dmy, inputStyle } from './shared';
 import { Btn, ErrBox } from './ui';
 import { suggestVnHolidays } from './vnHolidays';
+import { confirmDialog } from '../../components/ConfirmDialog';
 
 // Gộp các ngày liền nhau cùng tên thành 1 đợt: [{ from, to, name, days }]
 const toRanges = (rows) => {
@@ -48,7 +49,8 @@ export default function HolidayDialog({ onClose, onChanged, canManage, refDate }
     finally { setBusy(false); }
   };
   const remove = async (r) => {
-    if (!window.confirm(`${t('hol_confirm_delete', 'Xóa ngày nghỉ lễ này?')}\n${r.name} · ${dmy(r.from)}${r.to !== r.from ? ` → ${dmy(r.to)}` : ''}`)) return;
+    if (!(await confirmDialog({ title: t('hol_confirm_delete'), kind: 'danger', confirmLabel: t('delete'),
+      details: [[r.name, `${dmy(r.from)}${r.to !== r.from ? ` → ${dmy(r.to)}` : ''}`]] }))) return;
     try { await api.delete('/worklog/holidays', { params: { from: r.from, to: r.to } }); done(); }
     catch (e) { setErr(e.response?.data?.message || e.message); }
   };

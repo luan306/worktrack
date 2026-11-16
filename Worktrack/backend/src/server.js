@@ -14,6 +14,17 @@ const { setupRealtime } = require('./realtime');
 
 const app = express();
 
+// ── Tắt êm khi cập nhật (xem gracefulShutdown cuối file) ──
+// Ghi nhớ các response chưa gửi xong: lúc bắt đầu tắt, đánh dấu để chúng gửi kèm "Connection: close"
+// → kết nối tự đóng gọn ngay sau khi trả lời, không bị cắt ngang giữa chừng.
+let shuttingDown = false;
+const openResponses = new Set();
+app.use((req, res, next) => {
+  if (shuttingDown) res.shouldKeepAlive = false;
+  else { openResponses.add(res); res.on('close', () => openResponses.delete(res)); }
+  next();
+});
+
 // Khi chạy sau nginx (Docker): tin 1 lớp proxy để rate-limit thấy IP thật của người dùng thay vì IP của nginx
 if (process.env.TRUST_PROXY) app.set('trust proxy', +process.env.TRUST_PROXY || process.env.TRUST_PROXY);
 
@@ -86,7 +97,14 @@ uploadPaths.forEach(p => {
 const frontendDist = path.join(__dirname, '../../frontend/dist');
 const fs = require('fs');
 if (fs.existsSync(frontendDist)) {
-  app.use(express.static(frontendDist, { maxAge: '1h' }));
+  // Giống nginx (frontend/nginx.conf): file trong /assets có mã băm → giữ lâu; index.html + version.json
+  // KHÔNG được cache, nếu không sau khi cập nhật trình duyệt vẫn mở bản cũ (đi tìm file JS đã bị xóa)
+  app.use(express.static(frontendDist, {
+    setHeaders: (res, filePath) => {
+      if (/[\\/]assets[\\/]/.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      else res.setHeader('Cache-Control', 'no-cache');
+    },
+  }));
 }
 
 // ── Production: không trả chi tiết lỗi nội bộ (câu SQL, tên bảng...) cho client ──
@@ -104,18 +122,18 @@ if (process.env.NODE_ENV === 'production') {
   });
 }
 
+// ── Health (Docker healthcheck) — đặt TRƯỚC SPA fallback, nếu không /health trả về index.html ──
+app.get('/health', (_, res) => res.json({ ok: true, time: new Date() }));
+
 // ── Routes ──
 app.use('/api', require('./routes/index'));
 
 // ── SPA fallback ──
 if (fs.existsSync(frontendDist)) {
   app.get(/^(?!\/api).*/, (_, res) => {
-    res.sendFile(path.join(frontendDist, 'index.html'));
+    res.set('Cache-Control', 'no-cache').sendFile(path.join(frontendDist, 'index.html'));
   });
 }
-
-// ── Health ──
-app.get('/health', (_, res) => res.json({ ok: true, time: new Date() }));
 
 // ── 404 ──
 app.use((_, res) => res.status(404).json({ success: false, message: 'Not found' }));
@@ -188,22 +206,32 @@ process.on('uncaughtException', (err) => {
   process.exit(1);
 });
 
-// Graceful shutdown
+// Tắt êm khi cập nhật (docker compose up -d gửi SIGTERM, chờ tối đa stop_grace_period rồi mới giết):
+//   1. mọi response từ giờ kèm "Connection: close" — request đang chạy vẫn được trả lời xong rồi kết nối tự đóng
+//   2. sau 1s (cho các request đang trên đường tới kịp vào) mới ngừng nhận kết nối mới + dọn kết nối rảnh.
+//      Đóng kết nối rảnh NGAY lập tức sẽ cắt cả request vừa tới mà chưa kịp đọc (ECONNRESET)
+//   3. ngắt socket realtime → các tab tự nối lại vào bản mới khi nó lên; đóng MySQL rồi thoát
+// ⚠️ Không dùng io.close(): hàm đó đóng luôn HTTP server ngay → cắt ngang request đang xử lý (lỗi cũ).
+const SHUTDOWN_TIMEOUT_MS = 10 * 1000;
 function gracefulShutdown(signal) {
-  console.log(`\n🛑 Nhận ${signal}, đang tắt server...`);
-  io.close(() => {
-    console.log('🔌 Socket.IO đã đóng');
-  });
-  server.close(() => {
-    console.log('✅ HTTP server đã đóng, thoát process');
-    process.exit(0);
-  });
-
-  // Nếu sau 5s vẫn chưa đóng xong thì force exit, tránh treo process
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n🛑 Nhận ${signal}, đang tắt server (chờ các request đang chạy xong)...`);
+  for (const res of openResponses) if (!res.headersSent) res.shouldKeepAlive = false;
+  io.disconnectSockets(true);
   setTimeout(() => {
-    console.error('⚠️  Force exit do timeout khi đóng server');
+    server.close(async () => {
+      try { await require('./config/db').end(); } catch { /* đã đóng */ }
+      console.log('✅ Đã tắt êm');
+      process.exit(0);
+    });
+    // kết nối keepalive vừa rảnh ra (không còn request nào) → đóng dần, không chờ hết hạn 65s
+    setInterval(() => server.closeIdleConnections?.(), 250).unref();
+  }, 1000).unref();
+  setTimeout(() => {
+    console.error(`⚠️  Quá ${SHUTDOWN_TIMEOUT_MS / 1000}s vẫn còn request chưa xong → buộc thoát`);
     process.exit(1);
-  }, 5000).unref();
+  }, SHUTDOWN_TIMEOUT_MS).unref();
 }
 
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));

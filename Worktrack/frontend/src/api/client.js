@@ -35,8 +35,15 @@ api.interceptors.response.use(
     return res;
   },
   async err => {
-    await friendlyError(err);
     const orig = err.config;
+    // Máy chủ đang khởi động lại (cập nhật bản mới / sự cố thoáng qua): chỉ THỬ LẠI lệnh đọc (GET) — gọi lại
+    // không làm đổi dữ liệu. Lệnh ghi (lưu, xóa…) KHÔNG tự gửi lại (có thể bị ghi 2 lần) → báo người dùng thử lại.
+    if (shouldRetry(err)) {
+      orig._tries = (orig._tries || 0) + 1;
+      await new Promise(r => setTimeout(r, RETRY_DELAYS[orig._tries - 1] + Math.random() * 400));
+      return api(orig);
+    }
+    await friendlyError(err);
     // 401 của chính API đăng nhập = sai mật khẩu, không phải token hết hạn
     if (/\/auth\/(login|refresh)$/.test(orig?.url || '')) return Promise.reject(err);
     if (err.response?.status !== 401 || orig._retry) return Promise.reject(err);
@@ -63,11 +70,28 @@ api.interceptors.response.use(
   }
 );
 
+// Máy chủ chưa trả lời được: mất kết nối hẳn, hoặc nginx báo 502/503/504 lúc backend đang khởi động lại
+const RESTARTING = new Set([502, 503, 504]);
+const RETRY_DELAYS = [600, 1500, 3000]; // ~5 giây — đủ cho backend khởi động lại khi cập nhật
+const serverUnavailable = (err) => (!err.response && err.code !== 'ECONNABORTED' && !axios.isCancel(err)) || RESTARTING.has(err.response?.status);
+const shouldRetry = (err) => {
+  const cfg = err.config;
+  return !!cfg && (cfg.method || 'get') === 'get' && cfg.retry !== false
+    && (cfg._tries || 0) < RETRY_DELAYS.length && serverUnavailable(err);
+};
+
 // Thông báo lỗi dễ hiểu cho mọi trang (các trang hiện e.response.data.message || e.message)
 //  - file tải về (responseType blob): đọc nội dung JSON lỗi của server
 //  - 403 không có quyền: thêm "Vui lòng liên hệ Admin" (trừ bắt đổi mật khẩu — có màn hình riêng)
 async function friendlyError(err) {
   const res = err.response;
+  if (serverUnavailable(err) && (!res || RESTARTING.has(res.status))) {
+    // trang lỗi HTML của nginx không phải lời nhắn đọc được → thay bằng câu dễ hiểu
+    const msg = i18n.t('err_server_restarting', 'Máy chủ đang cập nhật hoặc tạm thời không phản hồi — vui lòng thử lại sau vài giây.');
+    if (res) res.data = { success: false, message: msg };
+    err.message = msg;
+    return;
+  }
   if (!res) return;
   if (typeof Blob !== 'undefined' && res.data instanceof Blob) {
     try { res.data = JSON.parse(await res.data.text()); } catch { res.data = {}; }

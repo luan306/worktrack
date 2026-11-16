@@ -12,7 +12,7 @@ const STATUS_TKEY = {
 
 const TYPE_ICON = {
   request_assigned: '📨', request_status_changed: '🔄',
-  request_commented: '💬', request_scored: '⭐', request_claimed: '🙋',
+  request_commented: '💬', request_scored: '⭐', request_claimed: '🙋', request_recalled: '↩️',
 };
 
 function toastText(n, t) {
@@ -25,6 +25,7 @@ function toastText(n, t) {
     case 'request_commented':      return t('notif_commented', { actor, title });
     case 'request_scored':         return t('notif_scored', { actor, title, score: p.score });
     case 'request_claimed':        return t('notif_claimed', { actor, title });
+    case 'request_recalled':       return t('notif_recalled', { actor, title });
     default:                       return title;
   }
 }

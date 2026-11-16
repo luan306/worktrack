@@ -13,7 +13,7 @@ const STATUS_TKEY = {
 
 const TYPE_ICON = {
   request_assigned: '📨', request_status_changed: '🔄',
-  request_commented: '💬', request_scored: '⭐', request_claimed: '🙋',
+  request_commented: '💬', request_scored: '⭐', request_claimed: '🙋', request_recalled: '↩️',
   daily_scored: '📅', daily_score_edited: '✏️',
   request_activity: '📋',
   worklog_scored: '🗓', worklog_score_edited: '✏️', worklog_reviewed: '✅', worklog_review_reminder: '🧾',
@@ -56,6 +56,7 @@ function NotificationText({ n, t }) {
     case 'request_commented':      return t('notif_commented', { actor, title });
     case 'request_scored':         return t('notif_scored', { actor, title, score: p.score });
     case 'request_claimed':        return t('notif_claimed', { actor, title });
+    case 'request_recalled':       return t('notif_recalled', { actor, title });
     // ⚠️ MỚI — payload của 2 loại này dùng taskName/score/oldScore/newScore
     case 'daily_scored':
       return t('notif_daily_scored', { actor, task: p.taskName, score: p.score, defaultValue: `${actor} đã chấm điểm công việc "${p.taskName}": ${p.score}đ` });

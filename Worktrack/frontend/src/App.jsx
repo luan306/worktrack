@@ -4,13 +4,24 @@ import './i18n';
 import useAuth from './store/authStore';
 import { ProtectedRoute, GuestRoute, MainLayout } from './components/layout/Layout';
 import LoginPage from './pages/auth/LoginPage';
+import { isChunkLoadError, reloadForUpdate } from './lib/appVersion';
 
 // Trang tải theo nhu cầu (code-splitting) — NHƯNG tải sẵn trước khi cần:
 // React 19 giữ màn "Loading" tối thiểu ~300ms mỗi lần 1 trang lazy chưa tải xong (Suspense throttle).
 // lazyPage: khi file trang đã tải xong thì vẽ thẳng, không đi qua Suspense → hết 300ms chờ vô ích.
+// Tải lỗi KHÔNG được nhớ (trước đây nhớ cả lần lỗi → trang đó hỏng tới khi F5). Lỗi vì file của bản cũ đã bị xóa
+// sau khi cập nhật web → tự tải lại trang để lấy bản mới (lib/appVersion.js, có chặn vòng lặp).
 function lazyPage(load) {
   let mod = null, promise = null;
-  const preload = () => (promise ||= load().then(m => (mod = m)));
+  const preload = () => (promise ||= load().then(m => {
+    // m rỗng = Vite đã báo lỗi tải file phụ và lib/appVersion đang tải lại trang (vite:preloadError) → chờ yên
+    if (!m) { promise = null; return new Promise(() => {}); }
+    return (mod = m);
+  }, (e) => {
+    promise = null;
+    if (isChunkLoadError(e) && reloadForUpdate()) return new Promise(() => {}); // đang tải lại → giữ màn chờ
+    throw e;
+  }));
   const Lazy = lazy(preload);
   const Page = (props) => (mod ? <mod.default {...props} /> : <Lazy {...props} />);
   Page.preload = preload;

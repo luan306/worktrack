@@ -5,6 +5,7 @@ import api from '../../api/client';
 import { C, FONT_SANS, FONT_MONO, dmy, addDays, scoreColor, initialsOf, OFF_KINDS, idLine, offLabel, isWeekendDate, inputStyle } from './shared';
 import { Btn, SectionTitle, ErrBox } from './ui';
 import useAuth from '../../store/authStore';
+import { confirmDialog } from '../../components/ConfirmDialog';
 
 /* ---------------- khoảng ngày: Bắt đầu → Kết thúc (thêm mới + sửa) ---------------- */
 // onStart không truyền = ngày bắt đầu cố định (ngày đang mở)
@@ -54,7 +55,7 @@ function TaskItem({ idx, entry, editable, onChanged }) {
     finally { setBusy(false); }
   };
   const remove = async () => {
-    if (!window.confirm(t('wl_confirm_delete', 'Xóa công việc này?'))) return;
+    if (!(await confirmDialog({ title: t('wl_confirm_delete'), kind: 'danger', confirmLabel: t('delete') }))) return;
     try { await api.delete(`/worklog/entries/${entry.id}`); onChanged(); }
     catch (e) { setErr(e.response?.data?.message || e.message); }
   };
@@ -308,7 +309,7 @@ function DayOffBox({ member, date, off, canMark, locked, entryCount, isSelf, onC
     finally { setBusy(false); }
   };
   const remove = async () => {
-    if (!window.confirm(t('wl_off_confirm_remove', 'Hủy ngày nghỉ này?'))) return;
+    if (!(await confirmDialog({ title: t('wl_off_confirm_remove'), kind: 'warning', icon: '🏖️' }))) return;
     setBusy(true);
     try { await api.delete('/worklog/offs', { params: { user_id: member.id, date } }); onChanged(); }
     catch (e) { setErr(e.response?.data?.message || e.message); }

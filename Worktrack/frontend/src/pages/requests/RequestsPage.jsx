@@ -8,6 +8,7 @@ import { onRealtime } from '../../lib/socket';
 import { useNow } from '../../lib/useNow';
 import { WithPresence } from '../../components/PresenceDot';
 import useTaskRoom from '../../lib/useTaskRoom';
+import { confirmDialog } from '../../components/ConfirmDialog';
 
 const C = {
   primary:'#3654ff', dark:'var(--wt-ink)', success:'#17b26a',
@@ -591,30 +592,47 @@ function DetailPanel({taskId,users,isLeader,user,onClose,onSaved}){
 
 
   // quiet: tải lại ngầm khi người khác nhắn / sửa (không thay cả khung bằng ⏳, giữ chỗ đang cuộn nếu đang đọc tin cũ)
+  //  Nhiều nguồn cùng gọi (mình lưu, người khác sửa, tin nhắn mới…) → chỉ nhận kết quả của lần gọi MỚI NHẤT,
+  //  tránh bản tải chậm về sau đè lên bản mới hơn. Trả về CV vừa tải (null nếu lỗi / đã có lần tải mới hơn).
+  const loadSeq = useRef(0);
   const loadTask = async(quiet=false)=>{
+    const seq = ++loadSeq.current;
     if (!quiet) setLoading(true);
     const f = feedRef.current, atBottom = !f || f.scrollHeight - f.scrollTop - f.clientHeight < 80;
     try{
       const{data}=await api.get(`/requests/${taskId}`, quiet ? { cache: false } : undefined);
+      if (seq !== loadSeq.current) return null;
       setTask(data.data);
       setActivityTick(n=>n+1);
       if (!quiet || atBottom) setTimeout(()=>feedRef.current?.scrollTo(0,feedRef.current.scrollHeight),100);
-    }catch(e){console.error(e);}
-    finally{ if (!quiet) setLoading(false); }
+      return data.data;
+    }catch(e){ console.error(e); return null; }
+    finally{ if (!quiet && seq === loadSeq.current) setLoading(false); }
   };
   useEffect(()=>{ loadTask(); },[taskId]); // eslint-disable-line react-hooks/exhaustive-deps
   // 📡 Realtime: người khác sửa / nhắn tin → tải lại ngầm · CV bị xóa → đóng · "… đang nhắn"
   const { typerNames, typingInput, stopTyping } = useTaskRoom(taskId, user?.id, { onChanged: () => loadTask(true), onDeleted: onClose });
 
-  const save = async updates=>{
-    setSaving(true);
-    try{await api.put(`/requests/${taskId}`,updates);await loadTask();onSaved?.(task);}
-    catch(e){notify(e);}
-    finally{setSaving(false);}
+  // Mọi thao tác GHI đi qua run(): đang chạy thì bỏ qua lần bấm tiếp (chống bấm 2 lần → gửi 2 lần),
+  // xong thì tải lại ngầm và báo trang danh sách bằng bản CV MỚI vừa tải.
+  const busy = useRef(false);
+  const run = async (fn, { reload = true, success } = {})=>{
+    if (busy.current) return false;
+    busy.current = true; setSaving(true);
+    try{
+      await fn();
+      if (success) notify(success, 'success');
+      if (reload) { const fresh = await loadTask(true); onSaved?.(fresh || task); }
+      return true;
+    }catch(e){ notify(e); if (reload) loadTask(true); return false; }
+    finally{ busy.current = false; setSaving(false); }
   };
+  const save = (updates)=>run(()=>api.put(`/requests/${taskId}`,updates));
 
+  const sending = useRef(false); // Enter bấm nhanh 2 lần → chỉ gửi 1 tin (state sendingMsg chưa kịp cập nhật)
   const sendComment = async()=>{
-    if(!comment.trim() && !attachFile) return;
+    if(sending.current || (!comment.trim() && !attachFile)) return;
+    sending.current = true;
     stopTyping();
     setSendingMsg(true);
     try{
@@ -633,7 +651,7 @@ function DetailPanel({taskId,users,isLeader,user,onClose,onSaved}){
       loadTask(true);
     }
     catch(e){notify(e);}
-    finally{setSendingMsg(false);}
+    finally{ sending.current = false; setSendingMsg(false); }
   };
 
   const pickChatFile = e=>{
@@ -657,13 +675,11 @@ function DetailPanel({taskId,users,isLeader,user,onClose,onSaved}){
   const resolveFileUrl = (url)=> url && url.startsWith('/') ? CHAT_BASE + url : url;
 
   const addAssignee = async (uid, role='main')=>{
-    try{await api.post(`/requests/${taskId}/assign`,{user_id:uid,role});loadTask();setShowAddUser(false);}
-    catch(e){notify(e);}
+    if (await run(()=>api.post(`/requests/${taskId}/assign`,{user_id:uid,role}))) setShowAddUser(false);
   };
 
   const removeAssignee = async uid=>{
-    try{await api.delete(`/requests/${taskId}/assign/${uid}`);loadTask();}
-    catch(e){notify(e);}
+    await run(()=>api.delete(`/requests/${taskId}/assign/${uid}`));
   };
 
   // Mỗi CV chỉ 1 người làm CHÍNH — chọn người khác làm chính thì người cũ tự sang hỗ trợ
@@ -671,39 +687,36 @@ function DetailPanel({taskId,users,isLeader,user,onClose,onSaved}){
     const newRole = a.role==='support' ? 'main' : 'support';
     if (newRole==='support' && (task.assignees||[]).length===1)
       return toast({ kind:'warning', title:t('req_need_one_main_title','Cần ít nhất 1 người làm Chính'), note:t('req_alone_main', ALONE_MSG) });
-    try{
-      await api.put(`/requests/${taskId}/assign/${a.user_id}/role`,{role:newRole});
-      loadTask();
-    }catch(e){notify(e);}
+    await run(()=>api.put(`/requests/${taskId}/assign/${a.user_id}/role`,{role:newRole}));
   };
 
   const claimTask = async()=>{
-    try{
-      await api.post(`/requests/${taskId}/claim`);
-      await loadTask();
-      onSaved?.(task);
-      notify(t('req_self_assign_success', { defaultValue: 'Bạn đã nhận và bắt đầu công việc thành công.' }), 'success');
-    }
-    catch(e){notify(e);}
+    await run(()=>api.post(`/requests/${taskId}/claim`),
+      { success: t('req_self_assign_success', { defaultValue: 'Bạn đã nhận và bắt đầu công việc thành công.' }) });
   };
 
   const deleteTask = async()=>{
-    const pts = (task.assignees||[]).length && task.score!=null ? `\n${t('req_delete_score_warn','Điểm của người thực hiện trong CV này cũng bị xóa.')}` : '';
-    if (!window.confirm(`${t('req_delete_confirm')}\n"${task.title}"${pts}`)) return;
-    setSaving(true);
-    try { await api.delete(`/requests/${taskId}`); clearApiCache(); await onSaved?.(null); onClose(); }
-    catch(e){ notify(e); }
-    finally { setSaving(false); }
+    const scoreWarn = (task.assignees||[]).length && task.score!=null ? t('req_delete_score_warn') : '';
+    if (!(await confirmDialog({ title:t('req_delete_confirm'), details:[['CV', task.title]], text:scoreWarn, kind:'danger', confirmLabel:t('delete') }))) return;
+    await run(async()=>{ await api.delete(`/requests/${taskId}`); clearApiCache(); await onSaved?.(null); onClose(); }, { reload: false });
   };
   // Admin đổi thẳng trạng thái; quay về chờ / đang làm thì xóa giờ hoàn thành
-  const changeStatus = (status)=>{
+  const changeStatus = async (status)=>{
     if (status===task.status) return;
-    if (!window.confirm(t('req_status_change_confirm',{ defaultValue:'Đổi trạng thái CV sang "{{s}}"?', s: t(STATUS[status].key) }))) return;
+    if (!(await confirmDialog({ kind:'warning', icon:'🔄', title:t('req_status_change_confirm',{ s: t(STATUS[status].key) }),
+      details:[['CV', task.title], [t('req_status_col'), `${t((STATUS[task.status]||STATUS.pending).key)} → ${t(STATUS[status].key)}`]] }))) return;
     save({ status, ...(['pending','assigned','in_progress'].includes(status) ? { completed_at:null } : null) });
   };
 
-  // ⚠️ Nếu CV do chính MANAGER tạo
+  // ↩️ Lỡ nộp khi chưa xong → kéo về "Đang làm" (máy chủ chỉ cho khi chưa ai chấm điểm — task.can_recall)
+  const recall = async()=>{
+    if (!(await confirmDialog({ kind:'warning', icon:'↩️', title:t('req_recall_q'), details:[['CV', task.title]], text:t('req_recall_note'), confirmLabel:t('req_recall') }))) return;
+    await run(()=>api.post(`/requests/${taskId}/recall`), { success: t('req_recall_done') });
+  };
   const markDone = async()=>{
+    // hỏi lại cho đỡ bấm lộn (lỡ nộp vẫn còn nút ↩️ Thu hồi khi chưa ai chấm)
+    if (!(await confirmDialog({ kind:'success', icon:'✅', title:t('req_submit_q'), details:[['CV', task.title]], confirmLabel:t('req_submit_done') }))) return;
+    // ⚠️ CV do MANAGER tạo: bỏ bước Leader chấm, nộp thẳng lên Manager duyệt
     const skipLeaderStep = task.creator_role === 'manager';
     await save({status: skipLeaderStep ? 'reviewing' : 'scoring'});
   };
@@ -863,8 +876,8 @@ function DetailPanel({taskId,users,isLeader,user,onClose,onSaved}){
                     : <div style={{display:'flex',alignItems:'center',gap:8}}>
                         <span style={{fontSize:12,color:'var(--wt-text-4)'}}>{t('req_not_started')}</span>
                         {(isAssignee||isAdmin)&&task.status!=='done'&&(
-                          <button onClick={()=>save({status:'in_progress'})}
-                            style={{padding:'3px 10px',borderRadius:6,border:'none',background:C.warning,color:'#fff',fontSize:11,fontWeight:600,cursor:'pointer'}}>
+                          <button onClick={()=>save({status:'in_progress'})} disabled={saving}
+                            style={{opacity:saving?.6:1,padding:'3px 10px',borderRadius:6,border:'none',background:C.warning,color:'#fff',fontSize:11,fontWeight:600,cursor:'pointer'}}>
                             🔄 {t('req_start_btn')}
                           </button>
                         )}
@@ -1043,9 +1056,15 @@ function DetailPanel({taskId,users,isLeader,user,onClose,onSaved}){
 
           <div className="req-form-footer" style={{padding:'10px 16px',borderTop:`1.5px solid ${C.border}`,display:'flex',gap:8,alignItems:'center',background:'var(--wt-surface)',flexShrink:0}}>
             <div style={{flex:1,minWidth:0,fontSize:12,color:'var(--wt-text-4)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{t('req_created_by',{time:fmtDt(task.created_at),name:task.creator_name})}</div>
+            {task.can_recall&&(
+              <button onClick={recall} disabled={saving} title={t('req_recall_hint')}
+                style={{padding:'6px 12px',borderRadius:7,border:`1.5px solid ${C.warning}`,background:'var(--wt-surface)',color:C.warning,fontSize:12,fontWeight:700,cursor:saving?'default':'pointer',whiteSpace:'nowrap'}}>
+                ↩️ {t('req_recall')}
+              </button>
+            )}
             {/* Chỉ cho nộp hoàn thành khi đã bấm Bắt đầu — chưa bắt đầu thì chỉ có nút Lưu */}
             {(task.status==='in_progress'||(task.status==='assigned'&&task.started_at)) ? (
-              <button onClick={markDone} style={{padding:'6px 14px',borderRadius:7,border:'none',background:C.warning,color:'#fff',fontSize:12,fontWeight:600,cursor:'pointer'}}>✅ {t('req_submit_done')}</button>
+              <button onClick={markDone} disabled={saving} style={{padding:'6px 14px',borderRadius:7,border:'none',opacity:saving?.6:1,background:C.warning,color:'#fff',fontSize:12,fontWeight:600,cursor:'pointer'}}>✅ {t('req_submit_done')}</button>
             ) : (
               <button onClick={()=>save({})} disabled={saving} style={{padding:'6px 14px',borderRadius:7,border:'none',background:saving?'var(--wt-text-4)':C.success,color:'#fff',fontSize:12,fontWeight:600,cursor:'pointer'}}>💾 {t('save')}</button>
             )}
@@ -1305,7 +1324,7 @@ function FileSection({ taskId, files, links = [], onReload }) {
     finally { setLinkBusy(false); }
   };
   const deleteLink = async (id) => {
-    if (!confirm(t('req_link_delete_confirm', 'Xóa link này?'))) return;
+    if (!(await confirmDialog({ title:t('req_link_delete_confirm'), kind:'danger', confirmLabel:t('delete') }))) return;
     try { await api.delete(`/requests/${taskId}/links/${id}`); onReload(); }
     catch (e) { notify(e); }
   };
@@ -1331,7 +1350,7 @@ function FileSection({ taskId, files, links = [], onReload }) {
   };
 
   const handleDelete = async (fileId) => {
-    if (!confirm(t('req_delete_file_confirm'))) return;
+    if (!(await confirmDialog({ title:t('req_delete_file_confirm'), kind:'danger', confirmLabel:t('delete') }))) return;
     try {
       await api.delete(`/requests/${taskId}/files/${fileId}`);
       onReload();

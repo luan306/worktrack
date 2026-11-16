@@ -107,6 +107,7 @@ router.post  ('/requests/:id/assign',         auth(), rC.addAssignee);
 router.delete('/requests/:id/assign/:userId', auth(), rC.removeAssignee);
 router.put   ('/requests/:id/assign/:userId/role', auth(), rC.setAssigneeRole);
 router.post  ('/requests/:id/claim',          auth(), rC.claim);
+router.post  ('/requests/:id/recall',         auth(), rC.recall);   // người làm thu hồi bài nộp
 // ⚠️ Thêm upload.single('file') để đọc được multipart/form-data khi frontend gửi kèm tệp đính kèm
 router.post  ('/requests/:id/comments',       auth(), upload.single('file'), rC.addComment);
 // Chấm điểm trực tiếp, bỏ qua luồng scoring

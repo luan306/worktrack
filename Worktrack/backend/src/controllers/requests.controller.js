@@ -225,7 +225,8 @@ exports.getOne = async (req, res) => {
     // nút Xóa: chỉ hiện khi API xóa thực sự cho phép (theo tab 🔐 Phân quyền)
     //  chưa chỉnh "Xóa CV" → hiện như cũ (chỉ người có quyền "Xóa CV" ở trang Phân quyền: Manager/Admin)
     const can_delete = (access.isTuned(req.user, 'req.delete') || hasPerm(req.user, 'req.delete')) && !(await deleteDenied(req.user, req.params.id, task));
-    res.json({ success: true, data: { ...task, assignees, files, comments, links, can_delete } });
+    const can_recall = !recallDenied(task, assignees.some(x => x.user_id === req.user.id));
+    res.json({ success: true, data: { ...task, assignees, files, comments, links, can_delete, can_recall } });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 };
 
@@ -770,6 +771,42 @@ exports.claim = async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 };
 
+// POST /requests/:id/recall — người thực hiện thu hồi bài nộp (xem recallDenied)
+exports.recall = async (req, res) => {
+  try {
+    const id = +req.params.id;
+    const [[task]] = await db.query('SELECT * FROM request_tasks WHERE id=?', [id]);
+    if (!task) return res.status(404).json({ success: false, message: 'Not found' });
+    const [[mine]] = await db.query('SELECT 1 AS ok FROM request_task_assignees WHERE task_id=? AND user_id=?', [id, req.user.id]);
+    const why = recallDenied(task, !!mine);
+    if (why) return res.status(why.status).json({ success: false, message: why.message });
+
+    // Điều kiện nhắc lại trong câu UPDATE: Leader chấm đúng lúc này thì chỉ 1 bên thắng, không thu hồi "đè" lên điểm vừa chấm
+    const [r] = await db.query(
+      `UPDATE request_tasks SET status='in_progress', completed_at=NULL
+        WHERE id=? AND status=? AND (scored_at IS NULL OR completed_at IS NULL OR scored_at < completed_at)`,
+      [id, task.status]);
+    if (!r.affectedRows) return res.status(409).json({ success: false, message: 'CV vừa được chấm / đổi trạng thái — tải lại để xem' });
+
+    const actorName = req.user.full_name || req.user.username;
+    await logActivity({
+      actorId: req.user.id, actionType: 'request_updated', entityType: 'request', entityId: id,
+      description: `${actorName} đã THU HỒI bài nộp CV #${id} "${task.title}" (${STATUS_LABEL[task.status] || task.status} → ${STATUS_LABEL.in_progress || 'in_progress'}) để làm tiếp`,
+      metadata: { recalled: true, old_status: task.status, old_completed_at: task.completed_at },
+    });
+    // báo người tạo + những người cùng làm (người chấm khỏi chờ CV này nữa)
+    const recipients = (await getRecipients(id, task.created_by)).filter(u => u !== req.user.id);
+    notifyMany(req.app.get('io'), recipients, {
+      actorId: req.user.id, type: 'request_recalled', entityId: id,
+      payload: { title: task.title, actorName },
+    }).catch(err => console.error('[notify recalled]', err.message));
+    broadcastRequests(req, { taskId: id, action: 'status_changed' });
+    notifyAdmins(req, { taskId: id, title: task.title, action: 'edited', status: 'in_progress', skip: [...recipients, req.user.id] });
+
+    res.json({ success: true });
+  } catch (e) { console.error('[recall error]', e.message); res.status(500).json({ success: false, message: e.message }); }
+};
+
 // POST /requests/:id/comments Hỗ trợ 2 kiểu gửi lên
 exports.addComment = async (req, res) => {
   try {
@@ -997,6 +1034,20 @@ async function deleteDenied(user, taskId, task) {
   const isAdmin = hasPerm(user, 'req.delete');
   if (!isAdmin && (task.created_by !== user.id || user.role === 'assistant')) return 'Chỉ người tạo CV hoặc Manager/Admin mới được xóa CV';
   if (!isAdmin && doneTask) return 'CV đã hoàn thành (đã tính điểm) — chỉ Manager/Admin mới được xóa';
+  return null;
+}
+
+// ↩️ Thu hồi bài nộp: người thực hiện lỡ bấm "Nộp hoàn thành" khi chưa xong → kéo CV về "Đang làm".
+// Chỉ được khi CV đang chờ chấm (scoring / reviewing) và CHƯA ai chấm điểm kể từ lúc nộp
+// (điểm "dự kiến" nhập lúc tạo CV không tính — nên so scored_at với completed_at, không nhìn cột score).
+const RECALLABLE = ['scoring', 'reviewing'];
+const scoredSinceSubmit = (task) =>
+  !!task.scored_at && (!task.completed_at || new Date(task.scored_at) >= new Date(task.completed_at));
+// Trả về null nếu được thu hồi, ngược lại { status: mã HTTP, message: lý do }
+function recallDenied(task, isAssignee) {
+  if (!isAssignee) return { status: 403, message: 'Chỉ người thực hiện CV mới thu hồi được bài nộp' };
+  if (!RECALLABLE.includes(task.status)) return { status: 409, message: 'CV không ở trạng thái chờ chấm — không có gì để thu hồi' };
+  if (scoredSinceSubmit(task)) return { status: 409, message: 'CV đã được chấm điểm — không thu hồi được nữa, hãy nhắn người chấm' };
   return null;
 }
 

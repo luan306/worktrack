@@ -7,6 +7,7 @@ import ApprovalsPanel from './ApprovalsPanel';
 import { toast, notify } from '../../components/AppToast';
 import { avatarSrc } from '../../lib/avatar';
 import { WithPresence } from '../../components/PresenceDot';
+import { confirmDialog } from '../../components/ConfirmDialog';
 
 /* ============================================================
    Cùng ngôn ngữ "control-panel" với BoardPage / Sidebar:
@@ -234,7 +235,7 @@ export default function UsersPage(){
   const resetPwd = (id) => setResetUser(users.find(u => u.id === id) || { id });
 
   const deleteUser = async(u)=>{
-    if(!confirm(t('users_confirm_delete_user',{name:u.full_name}))) return;
+    if(!(await confirmDialog({ title:t('users_confirm_delete_user',{name:u.full_name}), details:[[t('users_col_employee','Nhân viên'), `${u.full_name} (${u.username})`]], kind:'danger', confirmLabel:t('delete') }))) return;
     try { await api.delete(`/users/${u.id}`); fetchUsers(); }
     catch(e){ notify(e); }
   };
@@ -251,7 +252,7 @@ export default function UsersPage(){
   };
 
   const deleteGroup = async(id)=>{
-    if(!confirm(t('users_confirm_delete_group'))) return;
+    if(!(await confirmDialog({ title:t('users_confirm_delete_group'), kind:'danger', confirmLabel:t('delete') }))) return;
     try { await api.delete(`/groups/${id}`); fetchGroups(); }
     catch(e){ notify(e); }
   };
@@ -1198,7 +1199,7 @@ function EditUserModal({show,user,groups=[],currentUserRole,onClose,onSave}){
           <div style={{display:'flex',alignItems:'center',gap:10,padding:'8px 10px',border:`1px solid ${C.line}`,borderRadius:9,background:'var(--wt-surface)'}}>
             <img src={avatarSrc(user.avatar_url)} alt="" style={{width:36,height:36,borderRadius:'50%',objectFit:'cover'}}/>
             <span style={{flex:1,fontSize:12,color:C.sub}}>{t('users_has_photo','Người này đang dùng ảnh tự tải lên')}</span>
-            <button type="button" onClick={async()=>{ if(!window.confirm(t('users_remove_photo_confirm','Xóa ảnh đại diện của người này?'))) return;
+            <button type="button" onClick={async()=>{ if(!(await confirmDialog({ title:t('users_remove_photo_confirm'), kind:'danger', confirmLabel:t('delete') }))) return;
                 try { await api.delete(`/users/${user.id}/avatar`); onClose(); toast({ kind:'success', title:t('users_photo_removed','Đã xóa ảnh đại diện') }); } catch(e){ notify(e); } }}
               style={{padding:'6px 11px',borderRadius:8,border:`1.5px solid ${C.danger}55`,background:C.dangerSoft,color:C.danger,fontSize:12,fontWeight:800,cursor:'pointer'}}>🗑 {t('users_remove_photo','Xóa ảnh')}</button>
           </div>

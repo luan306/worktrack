@@ -6,12 +6,15 @@ import useNotificationStore from '../../store/notificationStore';
 import NotificationBell from '../Notificationbell';
 import NotificationToast from '../NotificationToast';
 import { AppToaster } from '../AppToast';
+import { ConfirmHost } from '../ConfirmDialog';
+import UpdateBanner from '../UpdateBanner';
+import { useAppVersion, startVersionWatch, reloadForUpdate } from '../../lib/appVersion';
 import useMaxWidth from '../../lib/useMediaQuery';
 import ForceChangePassword from '../../pages/auth/ForceChangePassword';
 import ConnectionBanner from '../ConnectionBanner';
 import ThemeToggle from '../ThemeToggle';
 import usePendingScoreCount from '../../lib/usePendingScoreCount';
-import { onRealtime } from '../../lib/socket';
+import { onRealtime, getSocket } from '../../lib/socket';
 import { clearApiCache } from '../../api/client';
 import { avatarSrc } from '../../lib/avatar';
 import { usePresenceTracker } from '../../lib/presence';
@@ -387,6 +390,12 @@ export function MainLayout() {
   const { connect, disconnect } = useNotificationStore();
 
   usePresenceTracker(user?.id); // 🟢 online / 🟡 treo / ⚪ offline
+  // 🔄 Server vừa cập nhật bản mới → lần CHUYỂN TRANG kế tiếp tự tải lại bản mới (không mất gì đang gõ dở)
+  useEffect(() => { if (user?.id) startVersionWatch(getSocket()); }, [user?.id]);
+  const location = useLocation();
+  useEffect(() => {
+    if (useAppVersion.getState().stale) reloadForUpdate(location.pathname + location.search + location.hash);
+  }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   // ⚠️ KHÔNG disconnect() trong cleanup của effect này
   useEffect(() => {
     if (!user?.id) return;
@@ -412,6 +421,8 @@ export function MainLayout() {
       {isPhone && drawerUsed && <MobileDrawer open={drawerOpen} onClose={closeDrawer} badges={badges} />}
       <NotificationToast />
       <AppToaster />
+      <ConfirmHost />
+      <UpdateBanner />
       <ConnectionBanner />
     </div>
   );
