@@ -335,6 +335,8 @@ export default function RequestsPage() {
   const [searchParams] = useSearchParams();
   const isLeader = hasPerm('req.leader','req.manager'); // theo trang Phân quyền
   const isAssistant = user?.role === 'assistant'; // Trợ lý Leader: chỉ tạo CV thay Leader cho nhóm mình
+  // ô "Điểm dự kiến" khi tạo CV — máy chủ tính theo 🔐 Phân quyền (bản cũ của máy chủ chưa gửi → như trước)
+  const canCreateScore = user?.features?.create_score ?? !isAssistant;
   const canCreate = hasPerm('req.create');
   const currentLocale = LOCALE_MAP[i18n.language] || 'vi-VN';
   const now = useNow(60000); // nhãn "Mới" (tạo trong 24h) tự hết hạn, không gọi Date.now() lúc vẽ
@@ -544,7 +546,7 @@ export default function RequestsPage() {
       </div>
 
       {/* RIGHT: Detail / Create */}
-      {selected==='new'&&<CreatePanel groups={myGroups} users={myUsers} canScore={!isAssistant} onClose={()=>setSelected(null)} onSaved={async newId=>{
+      {selected==='new'&&<CreatePanel groups={myGroups} users={myUsers} canScore={canCreateScore} ownGroupOnly={isAssistant} onClose={()=>setSelected(null)} onSaved={async newId=>{
         await reload();
         if(newId){const{data}=await api.get(`/requests/${newId}`);setSelected(data.data);}
         else setSelected(null);
@@ -1155,10 +1157,10 @@ function DetailPanel({taskId,users,isLeader,user,onClose,onSaved}){
 }
 
 // ── Create Panel ──
-function CreatePanel({groups,users,canScore=true,onClose,onSaved}){
+function CreatePanel({groups,users,canScore=true,ownGroupOnly=false,onClose,onSaved}){
   const { t } = useTranslation();
-  // Trợ lý Leader (canScore=false): bắt buộc nhóm của mình, không đặt điểm dự kiến
-  const [form,setForm]=useState({title:'',description:'',priority:'medium',deadline:'',group_id:canScore?'':(groups[0]?.id||''),assignees:[],score:''});
+  // Trợ lý Leader (ownGroupOnly): bắt buộc nhóm của mình · canScore: hiện ô "Điểm dự kiến" (🔐 Phân quyền)
+  const [form,setForm]=useState({title:'',description:'',priority:'medium',deadline:'',group_id:ownGroupOnly?(groups[0]?.id||''):'',assignees:[],score:''});
   const [saving,setSaving]=useState(false);
   const s=(k,v)=>setForm(p=>({...p,[k]:v}));
   const [pickQ,setPickQ]=useState('');
@@ -1239,7 +1241,7 @@ function CreatePanel({groups,users,canScore=true,onClose,onSaved}){
               </div>
               <div style={{flex:'1 1 140px'}}><label style={FL}>{t('group')}</label>
                 <select style={FI} value={form.group_id} onChange={e=>s('group_id',e.target.value)}>
-                  {canScore&&<option value="">{t('req_no_group')}</option>}
+                  {!ownGroupOnly&&<option value="">{t('req_no_group')}</option>}
                   {groups.map(g=><option key={g.id} value={g.id}>{g.icon} {g.name}</option>)}
                 </select>
               </div>

@@ -1,8 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import api from '../../api/client';
-
-import { notify } from '../../components/AppToast';
+import api, { clearApiCache } from '../../api/client';
+import useAuth from '../../store/authStore';
+import { notify, toast } from '../../components/AppToast';
+import { confirmDialog } from '../../components/ConfirmDialog';
+import { useReasonDialog } from '../../components/ReasonDialog';
 const C = {
   primary: '#3654ff', dark: 'var(--wt-ink)', success: '#17b26a',
   warning: '#f59e0b', danger: '#e5384d', border: 'var(--wt-line)', bg: 'var(--wt-surface-2)',
@@ -59,6 +61,8 @@ const ACTION_META = {
   holiday_removed:          { icon: '🗑', color: 'var(--wt-text-3)', bg: 'var(--wt-surface-3)' },
   worklog_entry_updated:    { icon: '✏️', color: C.primary, bg: 'var(--wt-tint-primary)' },
   worklog_entry_deleted:    { icon: '🗑', color: C.danger,  bg: 'var(--wt-tint-danger)' },
+  activity_log_purged:      { icon: '🧹', color: C.danger,  bg: 'var(--wt-tint-danger)' },
+  activity_log_restored:    { icon: '♻️', color: '#17b26a', bg: 'var(--wt-tint-success)' },
 };
 const defaultMeta = { icon: '📝', color: 'var(--wt-text-3)', bg: 'var(--wt-surface-3)' };
 
@@ -112,6 +116,8 @@ const ACTION_LABELS = {
   holiday_removed:          'Xóa ngày nghỉ lễ công ty',
   worklog_entry_updated:    'Sửa công việc hằng ngày',
   worklog_entry_deleted:    'Xóa công việc hằng ngày',
+  activity_log_purged:      'Xóa lịch sử của 1 người',
+  activity_log_restored:    'Khôi phục lịch sử đã xóa',
 };
 
 // Thao tác do hệ thống tự chạy (VD: tự động chốt kỳ) không có người thực hiện
@@ -133,6 +139,7 @@ const exportCsv = async (filters) => {
   if (filters.actor) p.append('actor_id', filters.actor);
   if (filters.from)  p.append('from', filters.from);
   if (filters.to)    p.append('to', filters.to);
+  if (filters.q)     p.append('q', filters.q);
   const { data } = await api.get(`/activity-logs?${p}`);
   const items = data.data.items || [];
 
@@ -175,6 +182,16 @@ export default function ActivityLogPage() {
   const [actorSearchText, setActorSearchText] = useState('');
   const [filterFrom, setFilterFrom] = useState('');
   const [filterTo, setFilterTo] = useState('');
+  // 🔍 tìm theo tên công việc / nội dung — gõ xong 0,4s mới tìm (không gọi máy chủ theo từng phím)
+  const [searchText, setSearchText] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => { const h = setTimeout(() => { setQ(searchText.trim()); setPage(1); }, 400); return () => clearTimeout(h); }, [searchText]);
+  const isAdmin = useAuth(s => s.user?.role === 'admin');
+  const [reasonDialog, askReason] = useReasonDialog();
+  const [showTrash, setShowTrash] = useState(false);
+  const actorInputRef = useRef(null);
+  // bấm tên người trong bảng → lọc theo người đó
+  const pickActor = (id, name) => { if (!id) return; setFilterActor(id); setActorSearchText(name || ''); setPage(1); };
 
   useEffect(() => {
     api.get('/activity-logs/action-types').then(r => setActionTypes(r.data.data || [])).catch(() => {});
@@ -189,14 +206,15 @@ export default function ActivityLogPage() {
       if (filterActor) p.append('actor_id', filterActor);
       if (filterFrom)  p.append('from', filterFrom);
       if (filterTo)    p.append('to', filterTo);
-      const { data } = await api.get(`/activity-logs?${p}`);
+      if (q)           p.append('q', q);
+      const { data } = await api.get(`/activity-logs?${p}`, { cache: false });
       setItems(data.data.items || []);
       setTotalPages(data.data.totalPages || 1);
       setTotal(data.data.total || 0);
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
   };
-  useEffect(() => { load(); }, [page, filterType, filterActor, filterFrom, filterTo]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [page, filterType, filterActor, filterFrom, filterTo, q]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fmtDt = (d) => {
     if (!d) return '—';
@@ -204,12 +222,70 @@ export default function ActivityLogPage() {
     return `${String(dt.getHours()).padStart(2,'0')}:${String(dt.getMinutes()).padStart(2,'0')} · ${dt.toLocaleDateString(currentLocale)}`;
   };
 
-  const resetFilters = () => { setFilterType(''); setFilterActor(''); setActorSearchText(''); setFilterFrom(''); setFilterTo(''); setPage(1); };
-  const hasFilters = filterType || filterActor || filterFrom || filterTo;
+  const resetFilters = () => { setFilterType(''); setFilterActor(''); setActorSearchText(''); setFilterFrom(''); setFilterTo(''); setSearchText(''); setQ(''); setPage(1); };
+  const hasFilters = filterType || filterActor || filterFrom || filterTo || q;
+
+  // 🗑 Xóa lịch sử của người đang chọn (trong khoảng ngày đang lọc nếu có) — chuyển vào bản sao lưu, khôi phục được
+  const actorName = users.find(u => String(u.id) === String(filterActor))?.full_name || actorSearchText;
+  const purgeActor = async () => {
+    const params = { actor_id: filterActor, from: filterFrom || undefined, to: filterTo || undefined };
+    let pv;
+    try { pv = (await api.get('/admin/activity-logs/purge-preview', { params, cache: false })).data.data; }
+    catch (e) { return notify(e); }
+    if (!pv.count) return notify(t('al_purge_none', { defaultValue: 'Người này không có mục lịch sử nào để xóa' }), 'info');
+    const range = filterFrom || filterTo ? `${filterFrom || '…'} → ${filterTo || '…'}` : t('al_purge_all_time', { defaultValue: 'Toàn bộ thời gian' });
+    const reason = await askReason(t('al_purge_title', { name: pv.name, defaultValue: `Xóa lịch sử của ${pv.name}` }), [
+      `${t('al_purge_count', { defaultValue: 'Số mục sẽ xóa' })}: ${pv.count}`,
+      `${t('al_purge_range', { defaultValue: 'Khoảng thời gian' })}: ${range}`,
+      t('al_purge_backup_note', { defaultValue: 'Không xóa hẳn — được lưu vào bản sao lưu, khôi phục lại được bất cứ lúc nào (nút 🗂 Bản sao lưu).' }),
+    ], { danger: true, okLabel: `🗑 ${t('al_purge_ok', { count: pv.count, defaultValue: `Xóa ${pv.count} mục` })}`,
+      hints: ['Nhân viên đã nghỉ việc', 'Dữ liệu thử nghiệm', 'Nhập nhầm, làm lại từ đầu', 'Theo yêu cầu của Manager'] });
+    if (!reason) return;
+    try {
+      const r = (await api.post('/admin/activity-logs/purge', { ...params, reason })).data.data;
+      clearApiCache();
+      toast({ kind: 'success', title: t('al_purge_done', { count: r.count, defaultValue: `Đã xóa ${r.count} mục lịch sử` }),
+        note: t('al_purge_done_note', { defaultValue: 'Đã lưu bản sao lưu — mở 🗂 Bản sao lưu để khôi phục.' }),
+        action: { label: t('al_restore', { defaultValue: 'Khôi phục' }), onClick: () => restoreBatch(r.batchId, pv.name, r.count) } });
+      setPage(1); load();
+    } catch (e) { notify(e); }
+  };
+  // 🗑 xóa 1 dòng (có sao lưu) — không cho xóa dòng ghi việc xóa / khôi phục
+  const KEEP = ['activity_log_purged', 'activity_log_restored'];
+  const purgeRow = async (item) => {
+    const reason = await askReason(t('al_row_title', { defaultValue: 'Xóa dòng lịch sử này?' }), [
+      `${item.actor_name || SYSTEM} · ${fmtDt(item.created_at)}`,
+      item.description,
+      t('al_purge_backup_note', { defaultValue: 'Không xóa hẳn — được lưu vào bản sao lưu, khôi phục lại được bất cứ lúc nào (nút 🗂 Bản sao lưu).' }),
+    ], { danger: true, okLabel: `🗑 ${t('al_row_ok', { defaultValue: 'Xóa dòng này' })}`,
+      hints: ['Ghi nhầm', 'Dữ liệu thử nghiệm', 'Trùng lặp', 'Theo yêu cầu của Manager'] });
+    if (!reason) return;
+    try {
+      const r = (await api.post('/admin/activity-logs/purge-rows', { ids: [item.id], reason })).data.data;
+      clearApiCache();
+      setItems(list => list.filter(x => x.id !== item.id)); setTotal(n => Math.max(0, n - 1)); // ẩn ngay, không chờ tải lại
+      toast({ kind: 'success', title: t('al_row_done', { defaultValue: 'Đã xóa 1 dòng lịch sử' }),
+        note: t('al_purge_done_note', { defaultValue: 'Đã lưu bản sao lưu — mở 🗂 Bản sao lưu để khôi phục.' }),
+        action: { label: t('al_restore', { defaultValue: 'Khôi phục' }), onClick: () => restoreBatch(r.batchId, item.actor_name || SYSTEM, 1) } });
+      load();
+    } catch (e) { notify(e); }
+  };
+  const restoreBatch = async (id, name, count) => {
+    if (!(await confirmDialog({ kind: 'success', icon: '♻️', title: t('al_restore_q', { defaultValue: 'Khôi phục lịch sử đã xóa?' }),
+      details: [[t('activity_log_th_actor', { defaultValue: 'Người thực hiện' }), name], [t('al_purge_count', { defaultValue: 'Số mục' }), count]],
+      confirmLabel: t('al_restore', { defaultValue: 'Khôi phục' }) }))) return false;
+    try {
+      const r = (await api.post(`/admin/activity-logs/deletions/${id}/restore`)).data.data;
+      clearApiCache();
+      notify(t('al_restore_done', { count: r.count, defaultValue: `Đã khôi phục ${r.count} mục` }), 'success');
+      load();
+      return true;
+    } catch (e) { notify(e); return false; }
+  };
 
   const handleExport = async () => {
     setExporting(true);
-    try { await exportCsv({ type: filterType, actor: filterActor, from: filterFrom, to: filterTo }); }
+    try { await exportCsv({ type: filterType, actor: filterActor, from: filterFrom, to: filterTo, q }); }
     catch (e) { notify(e); }
     finally { setExporting(false); }
   };
@@ -221,6 +297,7 @@ export default function ActivityLogPage() {
         .al-root *, .al-root *::before, .al-root *::after { box-sizing: border-box; }
         .al-root button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: transform .1s ease, background .15s, color .15s, border-color .15s; }
         .al-root button:active { transform: scale(0.96); }
+        .al-root .al-row-del { opacity: .45; } .al-root tr:hover .al-row-del { opacity: 1; } .al-root .al-row-del:hover { background: var(--wt-tint-danger) !important; }
         @media (max-width: 768px) {
           .al-root .al-filterbar { flex-wrap: wrap !important; padding: 8px 12px !important; }
           .al-root .al-filterbar > * { flex: 1 1 130px !important; }
@@ -237,10 +314,30 @@ export default function ActivityLogPage() {
           style={{ padding: '5px 12px', borderRadius: 7, border: `1.5px solid ${C.border}`, background: exporting ? 'var(--wt-surface-3)' : 'var(--wt-surface)', fontSize: 11, fontWeight: 600, cursor: exporting ? 'default' : 'pointer', color: exporting ? 'var(--wt-text-4)' : 'var(--wt-text-2)', display: 'flex', alignItems: 'center', gap: 5 }}>
           {exporting ? '⏳' : '⬇️'} {t('activity_log_export', { defaultValue: 'Xuất CSV' })}
         </button>
+        {isAdmin && (
+          <button onClick={() => {
+              if (filterActor) return purgeActor();
+              notify(t('al_pick_person_first', { defaultValue: 'Chọn người cần xóa lịch sử: gõ tên ở ô "Gõ tên để tìm…" hoặc bấm vào tên trong bảng' }), 'info');
+              actorInputRef.current?.focus();
+            }}
+            title={t('al_purge_hint', { defaultValue: 'Xóa lịch sử của 1 người (trong khoảng ngày đang lọc nếu có) — có bản sao lưu, khôi phục được' })}
+            style={{ padding: '5px 12px', borderRadius: 7, border: `1.5px solid ${C.danger}55`, background: 'var(--wt-tint-danger)', fontSize: 11, fontWeight: 700, cursor: 'pointer', color: C.danger, display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}>
+            🗑 {filterActor ? t('al_purge_btn', { name: actorName, defaultValue: `Xóa lịch sử của ${actorName}` }) : t('al_purge_btn_generic', { defaultValue: 'Xóa lịch sử 1 người' })}
+          </button>
+        )}
+        {isAdmin && (
+          <button onClick={() => setShowTrash(true)} title={t('al_trash_hint', { defaultValue: 'Các lần đã xóa lịch sử — khôi phục lại' })}
+            style={{ padding: '5px 12px', borderRadius: 7, border: `1.5px solid ${C.border}`, background: 'var(--wt-surface)', fontSize: 11, fontWeight: 600, cursor: 'pointer', color: 'var(--wt-text-2)', display: 'flex', alignItems: 'center', gap: 5 }}>
+            🗂 {t('al_trash', { defaultValue: 'Bản sao lưu' })}
+          </button>
+        )}
       </div>
 
       {/* Filter bar */}
       <div className="al-filterbar" style={{ padding: '8px 20px', borderBottom: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', gap: 8, background: C.bg, flexShrink: 0 }}>
+        <input type="search" value={searchText} onChange={e => setSearchText(e.target.value)}
+          placeholder={`🔍 ${t('al_search_task', { defaultValue: 'Tìm tên công việc, nội dung, mã CV…' })}`}
+          style={{ padding: '5px 9px', borderRadius: 7, border: `1.5px solid ${q ? C.primary : 'var(--wt-line)'}`, fontSize: 11, color: 'var(--wt-text-2)', outline: 'none', background: 'var(--wt-surface)', width: 220 }} />
         <select value={filterType} onChange={e => { setFilterType(e.target.value); setPage(1); }}
           style={{ padding: '5px 9px', borderRadius: 7, border: '1.5px solid var(--wt-line)', fontSize: 11, color: 'var(--wt-text-2)', outline: 'none', background: 'var(--wt-surface)' }}>
           <option value="">{t('activity_log_all_types', { defaultValue: 'Tất cả loại' })}</option>
@@ -248,7 +345,7 @@ export default function ActivityLogPage() {
             <option key={type} value={type}>{ACTION_LABELS[type] || type}</option>
           ))}
         </select>
-        <input list="activity-log-actor-list" value={actorSearchText}
+        <input ref={actorInputRef} list="activity-log-actor-list" value={actorSearchText}
           placeholder={`🔍 ${t('activity_log_search_person', { defaultValue: 'Gõ tên để tìm...' })}`}
           onChange={e => {
             const val = e.target.value;
@@ -289,7 +386,7 @@ export default function ActivityLogPage() {
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5, minWidth: 760 }}>
             <thead>
               <tr>
-                {['', t('activity_log_th_time', { defaultValue: 'Thời gian' }), t('activity_log_th_actor', { defaultValue: 'Người thực hiện' }), t('activity_log_th_type', { defaultValue: 'Loại hành động' }), t('activity_log_th_desc', { defaultValue: 'Mô tả' })].map((h,i) => (
+                {['', t('activity_log_th_time', { defaultValue: 'Thời gian' }), t('activity_log_th_actor', { defaultValue: 'Người thực hiện' }), t('activity_log_th_type', { defaultValue: 'Loại hành động' }), t('activity_log_th_desc', { defaultValue: 'Mô tả' }), ...(isAdmin ? [''] : [])].map((h,i) => (
                   <th key={i} style={{ position: 'sticky', top: 0, background: C.bg, color: 'var(--wt-text-3)', fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.3px', textAlign: 'left', padding: '6px 10px', border: `1px solid ${C.border}`, whiteSpace: 'nowrap' }}>
                     {h}
                   </th>
@@ -308,7 +405,8 @@ export default function ActivityLogPage() {
                     <td style={{ border: `1px solid ${C.border}`, padding: '4px 10px', whiteSpace: 'nowrap' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <Chip color={item.actor_color || 'var(--wt-text-3)'} name={item.actor_name || SYSTEM} size={18} />
-                        <span style={{ color: C.dark, fontWeight: 600 }}>{item.actor_name || SYSTEM}</span>
+                        <span onClick={() => pickActor(item.actor_id, item.actor_name)} title={item.actor_name ? t('al_filter_by_person', { defaultValue: 'Bấm để xem / xóa lịch sử của người này' }) : undefined}
+                          style={{ color: C.dark, fontWeight: 600, cursor: item.actor_name ? 'pointer' : 'default', textDecoration: String(filterActor) === String(item.actor_id) ? 'underline' : 'none' }}>{item.actor_name || SYSTEM}</span>
                       </div>
                     </td>
                     <td style={{ border: `1px solid ${C.border}`, padding: '4px 10px', whiteSpace: 'nowrap' }}>
@@ -317,6 +415,14 @@ export default function ActivityLogPage() {
                       </span>
                     </td>
                     <td style={{ border: `1px solid ${C.border}`, padding: '4px 10px', color: C.dark }}>{item.description}</td>
+                    {isAdmin && (
+                      <td style={{ border: `1px solid ${C.border}`, padding: '2px 4px', textAlign: 'center', width: 34 }}>
+                        {!KEEP.includes(item.action_type) && (
+                          <button onClick={() => purgeRow(item)} title={t('al_row_hint', { defaultValue: 'Xóa dòng này (có sao lưu, khôi phục được)' })} aria-label={t('al_row_ok', { defaultValue: 'Xóa dòng này' })}
+                            className="al-row-del" style={{ width: 24, height: 24, borderRadius: 6, border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 12, color: C.danger }}>🗑</button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -324,6 +430,9 @@ export default function ActivityLogPage() {
           </table>
         )}
       </div>
+
+      {reasonDialog}
+      {showTrash && <TrashPanel t={t} fmtDt={fmtDt} onClose={() => setShowTrash(false)} onRestore={restoreBatch} />}
 
       {/* Pagination */}
       {!loading && totalPages > 1 && (
@@ -339,6 +448,58 @@ export default function ActivityLogPage() {
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+// 🗂 Bản sao lưu: các lần đã xóa lịch sử — bấm Khôi phục để trả lại đúng chỗ cũ
+function TrashPanel({ t, fmtDt, onClose, onRestore }) {
+  const [rows, setRows] = useState(null);
+  const load = () => api.get('/admin/activity-logs/deletions', { cache: false })
+    .then(r => setRows(r.data.data || [])).catch((e) => { notify(e); setRows([]); });
+  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    const k = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+  const day = (d) => (d ? new Date(d).toLocaleDateString('vi-VN') : '…');
+  return (
+    <div onMouseDown={e => e.target === e.currentTarget && onClose()}
+      style={{ position: 'fixed', inset: 0, zIndex: 400, background: 'rgba(15,23,41,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div style={{ width: 'min(760px, 100%)', maxHeight: '85vh', display: 'flex', flexDirection: 'column', background: 'var(--wt-surface)', borderRadius: 16, border: '1px solid var(--wt-line)', boxShadow: '0 24px 60px rgba(15,23,41,.3)', overflow: 'hidden' }}>
+        <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--wt-line)', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 800, fontSize: 14, color: 'var(--wt-ink)' }}>🗂 {t('al_trash_title', { defaultValue: 'Bản sao lưu lịch sử đã xóa' })}</div>
+            <div style={{ fontSize: 11.5, color: 'var(--wt-text-3)', marginTop: 2 }}>{t('al_trash_sub', { defaultValue: 'Mỗi lần xóa lịch sử đều được lưu lại ở đây. Khôi phục = trả về đúng vị trí, đúng thời gian cũ.' })}</div>
+          </div>
+          <button onClick={onClose} aria-label="Đóng" style={{ width: 28, height: 28, borderRadius: 8, border: 'none', background: 'var(--wt-surface-3)', color: 'var(--wt-text-2)', cursor: 'pointer', fontSize: 15 }}>×</button>
+        </div>
+        <div style={{ overflow: 'auto', padding: 12 }}>
+          {rows === null && <div style={{ textAlign: 'center', padding: 24, color: 'var(--wt-text-4)' }}>⏳</div>}
+          {rows?.length === 0 && <div style={{ textAlign: 'center', padding: 28, color: 'var(--wt-text-4)', fontSize: 12 }}>{t('al_trash_empty', { defaultValue: 'Chưa xóa lịch sử lần nào' })}</div>}
+          {rows?.map(b => (
+            <div key={b.id} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '10px 12px', border: '1px solid var(--wt-line)', borderRadius: 12, marginBottom: 8, background: b.restored_at ? 'var(--wt-surface-2)' : 'var(--wt-surface)' }}>
+              <div style={{ flex: 1, minWidth: 0, fontSize: 12 }}>
+                <div style={{ fontWeight: 800, color: 'var(--wt-ink)' }}>
+                  #{b.id} · {b.target_name} · <span style={{ color: C.danger }}>{b.row_count} {t('al_items', { defaultValue: 'mục' })}</span>
+                  <span style={{ fontWeight: 600, color: 'var(--wt-text-3)' }}> · {b.note ? t('al_by_rows', { defaultValue: 'Xóa từng dòng' }) : b.date_from || b.date_to ? `${day(b.date_from)} → ${day(b.date_to)}` : t('al_purge_all_time', { defaultValue: 'Toàn bộ thời gian' })}</span>
+                </div>
+                {b.note && <div style={{ color: 'var(--wt-text-2)', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={b.note}>“{b.note}”</div>}
+                <div style={{ color: 'var(--wt-text-3)', marginTop: 3 }}>
+                  🗑 {b.deleted_by_name || '—'} · {fmtDt(b.deleted_at)}{b.reason ? <> · <i>{b.reason}</i></> : null}
+                </div>
+                {b.restored_at && <div style={{ color: C.success, marginTop: 3, fontWeight: 600 }}>♻️ {t('al_restored_by', { defaultValue: 'Đã khôi phục bởi' })} {b.restored_by_name || '—'} · {fmtDt(b.restored_at)}</div>}
+              </div>
+              {!b.restored_at && (
+                <button onClick={async () => { if (await onRestore(b.id, b.target_name, b.row_count)) load(); }}
+                  style={{ padding: '6px 12px', borderRadius: 8, border: 'none', background: 'linear-gradient(135deg, #17b26a, #0f9157)', color: '#fff', fontSize: 12, fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                  ♻️ {t('al_restore', { defaultValue: 'Khôi phục' })}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

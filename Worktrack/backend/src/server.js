@@ -218,7 +218,10 @@ function gracefulShutdown(signal) {
   shuttingDown = true;
   console.log(`\n🛑 Nhận ${signal}, đang tắt server (chờ các request đang chạy xong)...`);
   for (const res of openResponses) if (!res.headersSent) res.shouldKeepAlive = false;
-  io.disconnectSockets(true);
+  // Báo mọi người đang mở web: "🔄 Hệ thống đang cập nhật" (components/ConnectionBanner.jsx) thay vì "mất kết nối".
+  // Ngắt socket SAU một chút để tin báo kịp tới trước khi kết nối đóng.
+  io.emit('server:updating', { at: Date.now() });
+  setTimeout(() => io.disconnectSockets(true), 300).unref();
   setTimeout(() => {
     server.close(async () => {
       try { await require('./config/db').end(); } catch { /* đã đóng */ }

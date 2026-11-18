@@ -181,6 +181,11 @@ exports.updateRequest = async (req, res) => {
   put('hours_spent', numOrNull(b.hours_spent));
   for (const k of ['deadline', 'started_at', 'completed_at', 'scored_at']) put(k, toSqlDt(b[k]));
   if (b.is_late !== undefined) set.is_late = b.is_late ? 1 : 0;
+  // giờ DUYỆT hoàn thành (mốc tính ngày tự lưu trữ): vào "Hoàn thành" → bây giờ; rời khỏi Hoàn thành / Lưu trữ → xóa
+  if (set.status !== undefined && set.status !== before.status) {
+    if (set.status === 'done') set.done_at = new Date();
+    else if (set.status !== 'archived') set.done_at = null;
+  }
   // Tự tính lại "trễ" theo hạn chót & giờ nộp sau khi sửa
   if (b.recompute_late) {
     const dl = set.deadline !== undefined ? set.deadline : before.deadline && toSqlDt(before.deadline);
@@ -384,6 +389,20 @@ exports.setSetting = async (req, res) => {
     const reason = reasonOf(req);
     if (reasonError(reason)) return bad(res, reasonError(reason));
     if (!settings.KEYS.has(key)) return bad(res, 'Cài đặt không hợp lệ');
+    const meta = settings.metaOf(key);
+    if (meta.type === 'number') {
+      const n = Number(req.body.value);
+      if (!Number.isInteger(n) || n < meta.min || n > meta.max) return bad(res, `Nhập số nguyên từ ${meta.min} đến ${meta.max}`);
+      const old = settings.num(key);
+      await settings.set(key, n, req.user.id);
+      if (old !== n) await logActivity({
+        actorId: req.user.id, actionType: 'setting_changed', entityType: 'setting',
+        description: withReason(`${actorOf(req)} đã đổi "${meta.label}": ${old} → ${n} ${meta.unit || ''}`.trim(), reason),
+        metadata: { key, before: old, after: n, reason },
+      });
+      if (key === 'request.archive_days') require('./requests.controller')._archiveOldCompletedTasks().catch(() => {}); // áp dụng ngay
+      return res.json({ success: true, data: settings.list() });
+    }
     const value = req.body.value === true || req.body.value === 1 || req.body.value === '1' || req.body.value === 'true';
     const before = settings.on(key);
     await settings.set(key, value, req.user.id);

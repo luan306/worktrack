@@ -161,6 +161,12 @@ router.put ('/permissions/delegate',       auth.can('perm.delegate', { perms: ['
 // ── Activity Log — LỊCH SỬ THAY ĐỔI, chỉ admin/manager được xem ──
 router.get('/activity-logs',             auth.can('log.view', { perms: ['log.view'] }), alC.list);
 router.get('/activity-logs/action-types',auth.can('log.view', { perms: ['log.view'] }), alC.listActionTypes);
+// 🗑 Xóa lịch sử của 1 người (có sao lưu) / khôi phục — chỉ Admin
+router.get ('/admin/activity-logs/purge-preview',        auth(['admin']), alC.purgePreview);
+router.post('/admin/activity-logs/purge',                auth(['admin']), alC.purge);
+router.post('/admin/activity-logs/purge-rows',           auth(['admin']), alC.purgeRows);
+router.get ('/admin/activity-logs/deletions',            auth(['admin']), alC.deletions);
+router.post('/admin/activity-logs/deletions/:id/restore', auth(['admin']), alC.restore);
 
 // Debug: đếm users
 router.get('/debug/users', auth(['admin']), async (req, res) => {

@@ -37,7 +37,10 @@ const all = { s: ['all'] };
 const A = (key, module, label, opts, def, extra = {}) => ({ key, module, label, opts, def, ...extra });
 const ACTIONS = [
   // 📨 CV yêu cầu
-  A('req.create', 'req', 'Tạo CV yêu cầu', 'yesno', (u) => P(u, 'req.create') ? all : null, { ui: 'req.create', hint: 'Trợ lý Leader: chỉ tạo cho nhóm mình, không đặt điểm' }),
+  A('req.create', 'req', 'Tạo CV yêu cầu', 'yesno', (u) => P(u, 'req.create') ? all : null, { ui: 'req.create', hint: 'Trợ lý Leader: chỉ tạo cho nhóm mình' }),
+  // Mặc định như trước: ai tạo được CV đều nhập được điểm dự kiến, TRỪ Trợ lý Leader. Admin bật riêng cho từng Trợ lý
+  A('req.create_score', 'req', 'Nhập điểm dự kiến khi tạo CV', 'yesno', (u) => P(u, 'req.create') && u.role !== 'assistant' ? all : null,
+    { hint: 'Trợ lý Leader mặc định không được — bật riêng cho từng người ở "👤 Theo người"' }),
   A('req.edit_info', 'req', 'Sửa tiêu đề, mô tả, ưu tiên, deadline', 'task', (u) => P(u, 'req.manager') ? all : { s: ['created'] }),
   A('req.change_status', 'req', 'Đổi trạng thái CV tùy ý', 'task', (u) => P(u, 'req.leader') || P(u, 'req.manager') ? all : u.role === 'assistant' ? null : { s: ['created'] },
     { ui: 'req.leader', hint: 'Người làm CV luôn được Bắt đầu / Nộp' }),
@@ -353,5 +356,9 @@ async function mismatches(limit = 50) {
   return rows;
 }
 
-module.exports = { ACTIONS, init, invalidate, scopeOf, can, decide, isTuned, hasAny, usersInScope, uiPerms, shadow, shadowList,
+// "Chữ ký" quyền của 1 người: phạm vi đang áp dụng của MỌI hành động gộp thành 1 chuỗi. Giao diện so chuỗi này
+// sau khi Admin chỉnh phân quyền → chỉ người bị đổi quyền mới tải lại dữ liệu trang đang mở (vd được xem cả công ty).
+const signature = (user) => ACTIONS.map((a) => { const sc = scopeOf(user, a.key); return sc ? enc(sc) + (sc.limit ? ':' + sc.limit : '') : '-'; }).join('|');
+
+module.exports = { signature, ACTIONS, init, invalidate, scopeOf, can, decide, isTuned, hasAny, usersInScope, uiPerms, shadow, shadowList,
   setRules, labelOf, catalog, forUser, mismatches, stats, roleName };

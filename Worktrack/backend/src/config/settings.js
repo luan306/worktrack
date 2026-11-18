@@ -1,4 +1,5 @@
 // Cài đặt hệ thống do Admin bật / tắt (trang Quản trị → Thông báo). Bảng nhỏ → giữ trong RAM, đọc đồng bộ.
+// Mặc định là công tắc bật / tắt; mục có type: 'number' là con số (min…max) — đọc bằng num(key).
 const db = require('./db');
 
 // key → { group, label, desc, default }
@@ -9,6 +10,8 @@ const CATALOG = [
     desc: 'Leader / Manager / Trợ lý Leader khi tạo hoặc giao CV tự chọn người làm chính và người hỗ trợ (đổi được sau). TẮT → không chọn được: người được giao đầu tiên tự làm chính, người thêm sau là hỗ trợ (riêng Admin vẫn đổi được).', default: true },
   { key: 'request.multi_main', group: 'Công việc yêu cầu', label: 'Cho phép NHIỀU người làm CHÍNH trong 1 CV',
     desc: 'BẬT → chọn được nhiều người làm chính (vẫn phải có ít nhất 1 người chính). TẮT → mỗi CV chỉ 1 người chính: chọn người khác làm chính thì người cũ tự chuyển sang hỗ trợ. CV đang có nhiều người chính vẫn giữ nguyên khi tắt.', default: true },
+  { key: 'request.archive_days', type: 'number', min: 1, max: 365, unit: 'ngày', group: 'Công việc yêu cầu', label: 'Tự lưu trữ CV hoàn thành sau',
+    desc: 'Tính từ lúc Manager DUYỆT hoàn thành (không phải lúc nhân viên nộp). Quá số ngày này CV tự chuyển sang Lưu trữ: ẩn khỏi danh sách CV cho gọn, nhưng điểm vẫn tính trên Bảng điều khiển và Admin vẫn tìm / sửa được ở Quản trị → Sửa CV. Máy chủ kiểm tra mỗi giờ.', default: 6 },
   // ĐÃ CHUYỂN sang Quản trị → 🔀 Quy trình (chỉ còn dùng làm giá trị ban đầu khi quy trình chưa lưu lần nào)
   { key: 'daily.manager_after_leader', hidden: true, group: 'CV Hằng ngày', label: 'Manager chỉ thấy CV hằng ngày SAU KHI Leader đã chấm',
     desc: 'Ngày nào Leader chưa chấm → Manager chỉ thấy "⏳ Chờ Leader chấm", chưa xem nội dung, chưa chấm được, không tính vào "Chờ chấm" và không nhận nhắc / báo ngay. Leader chấm xong là hiện ngay. Người không có Leader trong nhóm (vd. chính các Leader) → Manager vẫn xem và chấm như bình thường.', default: false },
@@ -47,6 +50,12 @@ async function init() {
 }
 setInterval(() => reload().catch(() => {}), 60 * 1000).unref();
 
+const metaOf = (key) => CATALOG.find(c => c.key === key);
+// con số (type: 'number'): giá trị đã lưu nằm ngoài khoảng cho phép → dùng mặc định
+function num(key) {
+  const m = metaOf(key); const v = Number(values.get(key));
+  return values.has(key) && Number.isInteger(v) && v >= m.min && v <= m.max ? v : m.default;
+}
 // bật / tắt (boolean)
 function on(key) {
   const v = values.get(key);
@@ -54,9 +63,10 @@ function on(key) {
 }
 async function set(key, value, actorId) {
   await db.query(`INSERT INTO app_settings (k, v, updated_by) VALUES (?,?,?)
-                    ON DUPLICATE KEY UPDATE v=VALUES(v), updated_by=VALUES(updated_by)`, [key, value ? '1' : '0', actorId]);
+                    ON DUPLICATE KEY UPDATE v=VALUES(v), updated_by=VALUES(updated_by)`,
+    [key, metaOf(key)?.type === 'number' ? String(value) : value ? '1' : '0', actorId]);
   await reload();
 }
-const list = () => CATALOG.filter(c => !c.hidden).map(c => ({ group: 'Thông báo', ...c, value: on(c.key), is_default: !values.has(c.key) }));
+const list = () => CATALOG.filter(c => !c.hidden).map(c => ({ group: 'Thông báo', ...c, value: c.type === 'number' ? num(c.key) : on(c.key), is_default: !values.has(c.key) }));
 
-module.exports = { CATALOG, KEYS, init, reload, on, set, list };
+module.exports = { CATALOG, KEYS, init, reload, on, num, set, list, metaOf };

@@ -316,6 +316,36 @@ const Section = ({ title, children }) => (
 
 // ═══════════════════════════ THÔNG BÁO ═══════════════════════════
 // Admin bật / tắt từng loại thông báo tự động — áp dụng ngay cho cả hệ thống
+// Ô số có nút − / + (giữ trong khoảng min…max). Đổi xong mới hiện nút Lưu / Hủy.
+function NumberStepper({ it, busy, onSave }) {
+  const [v, setV] = useState(it.value); // cha đặt key={it.value} → lưu xong tự làm mới ô (không cần effect)
+  const clamp = (n) => Math.min(it.max, Math.max(it.min, Math.round(Number(n) || it.min)));
+  const changed = v !== it.value;
+  const stepBtn = (label, d, dis) => (
+    <button type="button" onClick={() => setV((x) => clamp(x + d))} disabled={busy || dis} aria-label={label}
+      style={{ width: 32, height: 32, borderRadius: 9, border: `1.5px solid ${C.line}`, background: C.surface, color: dis ? C.mute : C.ink,
+        fontSize: 17, fontWeight: 800, cursor: busy || dis ? 'default' : 'pointer', lineHeight: 1, fontFamily: 'inherit' }}>{label}</button>
+  );
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+      {stepBtn('−', -1, v <= it.min)}
+      <input type="number" min={it.min} max={it.max} value={v} disabled={busy}
+        onChange={(e) => setV(e.target.value === '' ? '' : clamp(e.target.value))} onBlur={() => setV((x) => clamp(x))}
+        style={{ width: 58, height: 32, textAlign: 'center', borderRadius: 9, border: `1.5px solid ${changed ? C.primary : C.line}`, fontSize: 14, fontWeight: 800, color: C.ink, background: C.surface, outline: 'none', fontFamily: 'inherit' }} />
+      {stepBtn('+', 1, v >= it.max)}
+      <span style={{ fontSize: 12, color: C.sub, fontWeight: 700, minWidth: 30 }}>{it.unit}</span>
+      {changed && (
+        <>
+          <button type="button" disabled={busy} onClick={() => setV(it.value)}
+            style={{ padding: '6px 10px', borderRadius: 8, border: `1.5px solid ${C.line}`, background: C.surface, color: C.sub, fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>Hủy</button>
+          <button type="button" disabled={busy} onClick={async () => { if (!(await onSave(clamp(v)))) setV(it.value); }}
+            style={{ padding: '6px 12px', borderRadius: 8, border: 'none', background: `linear-gradient(135deg, ${C.primary}, #2440d6)`, color: '#fff', fontSize: 12, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit' }}>💾 Lưu</button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function NotifTab() {
   const [list, setList] = useState(null);
   const [busy, setBusy] = useState('');
@@ -326,6 +356,15 @@ function NotifTab() {
   }, []);
   useEffect(() => { load(); }, [load]);
   if (!list) return <div style={{ padding: 20, color: C.mute }}>⏳</div>;
+  // cài đặt dạng số (vd số ngày tự lưu trữ): − / + rồi bấm Lưu
+  const saveNumber = async (it, value) => {
+    const reason = await askReason(`Đổi: ${it.label}`, [`${it.label}: ${it.value} → ${value} ${it.unit || ''}`, it.desc]);
+    if (!reason) return false;
+    setBusy(it.key);
+    try { const { data } = await api.put('/admin/settings', { key: it.key, value, reason }); setList(data.data); clearApiCache(); return true; }
+    catch (e) { notify(e); return false; }
+    finally { setBusy(''); }
+  };
   const toggle = async (it) => {
     const value = !it.value;
     const reason = await askReason(`${value ? 'BẬT' : 'TẮT'}: ${it.label}`, [`${value ? '● Bật' : '○ Tắt'}: "${it.label}"`, it.desc]);
@@ -356,13 +395,16 @@ function NotifTab() {
                 {!it.is_default && <span style={{ marginLeft: 8, fontSize: 10, fontWeight: 800, padding: '1px 7px', borderRadius: 8, background: C.warningSoft, color: C.warning }}>đã đổi</span>}
               </div>
               <div style={{ fontSize: 11.5, color: C.sub, marginTop: 3, lineHeight: 1.5 }}>{it.desc}</div>
-              <div style={{ fontSize: 11, marginTop: 4, fontWeight: 700, color: it.value ? C.success : C.faint }}>{it.value ? '● Đang BẬT' : '○ Đang TẮT'}</div>
+              {it.type === 'number'
+                ? <div style={{ fontSize: 11, marginTop: 4, fontWeight: 700, color: C.primary }}>● Đang đặt: {it.value} {it.unit}{it.value === it.default ? ' (mặc định)' : ` · mặc định ${it.default} ${it.unit || ''}`}</div>
+                : <div style={{ fontSize: 11, marginTop: 4, fontWeight: 700, color: it.value ? C.success : C.faint }}>{it.value ? '● Đang BẬT' : '○ Đang TẮT'}</div>}
             </div>
+            {it.type === 'number' ? <NumberStepper key={it.value} it={it} busy={!!busy} onSave={(v) => saveNumber(it, v)} /> :
             <button type="button" role="switch" aria-checked={it.value} disabled={!!busy} onClick={() => toggle(it)} title={it.value ? 'Bấm để tắt' : 'Bấm để bật'}
               style={{ width: 52, height: 28, borderRadius: 28, border: 'none', padding: 3, cursor: busy ? 'wait' : 'pointer', flexShrink: 0,
                 background: it.value ? C.success : 'var(--wt-line-strong, #c5cbd8)', display: 'flex', alignItems: 'center', transition: 'background .15s' }}>
               <span style={{ width: 22, height: 22, borderRadius: '50%', background: '#fff', boxShadow: '0 1px 3px rgba(0,0,0,.25)', transform: `translateX(${it.value ? 24 : 0}px)`, transition: 'transform .15s' }} />
-            </button>
+            </button>}
           </div>,
         ])}
       </div>

@@ -1,5 +1,6 @@
 // Khung bắt buộc nhập LÝ DO trước khi lưu thay đổi quan trọng (sửa CV, phân quyền) → ghi vào Nhật ký hoạt động
 //   const [dialog, ask] = useReasonDialog();  …  const reason = await ask('Tiêu đề', ['dòng thay đổi', …]); if (!reason) return;
+//   ask(…, …, { okLabel: '🗑 Xóa', hints: ['gợi ý 1', …], danger: true }) — đổi chữ nút / gợi ý (mặc định như cũ)
 //   nhớ vẽ {dialog} trong component
 import { useState, useEffect, useCallback } from 'react';
 
@@ -19,13 +20,14 @@ const REASON_MIN = 5;
 const REASON_HINTS = ['Sửa sai dữ liệu nhập nhầm', 'Theo yêu cầu của Manager', 'Lỗi hệ thống ghi sai giờ', 'Nhân viên báo nộp đúng hạn nhưng bị ghi trễ', 'Thay đổi phân công', 'Hỗ trợ Leader trong nhóm'];
 
 export function useReasonDialog() {
-  const [st, setSt] = useState(null); // { title, lines, resolve }
-  const ask = useCallback((title, lines = []) => new Promise(resolve => setSt({ title, lines, resolve })), []);
+  const [st, setSt] = useState(null); // { title, lines, opts, resolve }
+  const ask = useCallback((title, lines = [], opts = {}) => new Promise(resolve => setSt({ title, lines, opts, resolve })), []);
   const close = (v) => { st?.resolve(v); setSt(null); };
-  return [st && <ReasonDialog title={st.title} lines={st.lines} onCancel={() => close(null)} onOk={(r) => close(r)} />, ask];
+  return [st && <ReasonDialog title={st.title} lines={st.lines} opts={st.opts} onCancel={() => close(null)} onOk={(r) => close(r)} />, ask];
 }
 
-function ReasonDialog({ title, lines, onCancel, onOk }) {
+function ReasonDialog({ title, lines, opts = {}, onCancel, onOk }) {
+  const hints = opts.hints || REASON_HINTS;
   const [r, setR] = useState('');
   const len = r.trim().length;
   const okay = len >= REASON_MIN;
@@ -56,7 +58,7 @@ function ReasonDialog({ title, lines, onCancel, onOk }) {
             </div>
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {REASON_HINTS.map(h => (
+            {hints.map(h => (
               <button key={h} type="button" onClick={() => setR(x => (x.trim() ? `${x.trim()}. ${h}` : h))}
                 style={{ padding: '4px 10px', borderRadius: 20, border: `1px solid ${C.line}`, background: C.surface, color: C.sub, fontSize: 11.5, cursor: 'pointer', fontFamily: 'inherit' }}>＋ {h}</button>
             ))}
@@ -64,7 +66,7 @@ function ReasonDialog({ title, lines, onCancel, onOk }) {
         </div>
         <div style={{ padding: '12px 18px', borderTop: `1px solid ${C.line}`, display: 'flex', gap: 8, justifyContent: 'flex-end', background: C.surface2 }}>
           <button style={btn(false)} onClick={onCancel}>Hủy</button>
-          <button style={{ ...btn(true), opacity: okay ? 1 : 0.5, cursor: okay ? 'pointer' : 'not-allowed' }} disabled={!okay} onClick={submit}>💾 Xác nhận lưu</button>
+          <button style={{ ...btn(true), ...(opts.danger ? { background: `linear-gradient(135deg, ${C.danger}, #c81e36)` } : null), opacity: okay ? 1 : 0.5, cursor: okay ? 'pointer' : 'not-allowed' }} disabled={!okay} onClick={submit}>{opts.okLabel || '💾 Xác nhận lưu'}</button>
         </div>
       </div>
     </div>

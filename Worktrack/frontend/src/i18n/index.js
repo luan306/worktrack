@@ -462,6 +462,8 @@ const en = {
   conn_offline:'No network connection — waiting to reconnect…',
   conn_server:'Lost connection to the server — reconnecting…',
   conn_back:'Back online',
+  conn_updating:'The system is updating to a new version — please wait a few seconds, no need to reload…',
+  conn_updated:'Update complete — you can keep working',
   hol_btn:'Holidays',
   hol_title:'Company holidays',
   hol_sub:'Visible to everyone on the calendar · holidays are not counted as missing work',

@@ -459,6 +459,8 @@ const vi = {
   conn_offline:'Mất kết nối mạng — đang chờ có mạng lại…',
   conn_server:'Mất kết nối tới máy chủ — đang thử kết nối lại…',
   conn_back:'Đã kết nối lại',
+  conn_updating:'Hệ thống đang cập nhật phiên bản mới — vui lòng chờ vài giây, không cần tải lại trang…',
+  conn_updated:'Đã cập nhật xong — bạn có thể tiếp tục làm việc',
   hol_btn:'Ngày lễ',
   hol_title:'Ngày nghỉ lễ của công ty',
   hol_sub:'Mọi người đều thấy trên lịch · ngày lễ không bị tính là chưa ghi việc',

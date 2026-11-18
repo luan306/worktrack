@@ -347,7 +347,15 @@ function MobileNav({ badges = {} }) {
   );
 }
 
+// Máy chủ chưa trả lời lúc mở trang: vừa nhận tin "đang cập nhật" (ConnectionBanner lưu mốc) → báo đang cập nhật,
+// không thì báo chung "máy chủ chưa phản hồi". App tự thử lại, người dùng không phải làm gì.
+const recentlyUpdating = () => { try { return Date.now() - (+sessionStorage.getItem('wt_updating_at') || 0) < 3 * 60 * 1000; } catch { return false; } };
 function LoadingScreen({ label }) {
+  const { t } = useTranslation();
+  const waiting = useAuthStore((s) => s.serverWaiting);
+  if (waiting || recentlyUpdating()) label = recentlyUpdating()
+    ? `🔄 ${t('conn_updating', 'Hệ thống đang cập nhật phiên bản mới — vui lòng chờ vài giây, không cần tải lại trang…')}`
+    : t('err_server_restarting', 'Máy chủ đang cập nhật hoặc tạm thời không phản hồi — vui lòng thử lại sau vài giây.');
   return (
     <div className="flex h-screen items-center justify-center bg-[var(--wt-canvas)] px-4">
       <div className="flex max-w-[92vw] flex-col items-center gap-3 rounded-2xl border border-[var(--wt-line)] bg-[var(--wt-surface)] p-8 shadow-[var(--wt-shadow)]">
@@ -380,6 +388,7 @@ export function MainLayout() {
   const isPhone = useMaxWidth(767); // < md: thanh trên + menu trượt (tránh 2 chuông thông báo cùng tải)
 
   const { user } = useAuthStore();
+  const permVersion = useAuthStore((s) => s.permVersion);
   // Leader: số ngày nhân viên đã ghi việc mà chưa được chấm → chấm đỏ trên menu "CV Hằng ngày"
   const { hasPerm, refreshMe } = useAuthStore();
   const managerGroup = user?.role === 'manager' && !!user?.notif?.manager_group; // Admin bật "Manager có nhóm riêng"
@@ -415,7 +424,8 @@ export function MainLayout() {
       {!isPhone && <Sidebar collapsed={collapsed} onToggle={toggleCollapsed} badges={badges} />}
       {isPhone && <MobileTopBar onMenu={openDrawer} />}
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <Outlet />
+        {/* quyền của mình vừa đổi (Admin chỉnh) → dựng lại trang đang mở để tải dữ liệu theo phạm vi mới, không cần F5 */}
+        <Outlet key={permVersion} />
       </main>
       <MobileNav badges={badges} />
       {isPhone && drawerUsed && <MobileDrawer open={drawerOpen} onClose={closeDrawer} badges={badges} />}

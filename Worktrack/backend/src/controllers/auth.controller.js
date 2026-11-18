@@ -105,10 +105,12 @@ exports.me = async (req, res) => {
     ]);
     res.json({ success: true, data: { ...user, groups, must_change_password: !!req.user.must_change_password,
       permissions: require('../config/access').uiPerms(user, require('../config/permissions').permsOf(user)),
+      access_sig: require('../config/access').signature(user), // đổi = Admin vừa đổi quyền của người này
       notif: { manager_group: require('../config/settings').on('notif.manager_group') },
       features: { avatar_upload: require('../config/settings').on('profile.avatar_upload'),
                   assign_roles: require('../config/settings').on('request.assign_roles'),
                   multi_main: require('../config/settings').on('request.multi_main'),
+                  create_score: require('../config/access').hasAny(user, 'req.create_score'), // ô "Điểm dự kiến" khi tạo CV
                   req_flow: require('../config/workflow').req() } } });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 };

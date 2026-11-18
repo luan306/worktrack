@@ -63,6 +63,8 @@ api.interceptors.response.use(
       return api(orig);
     } catch (e) {
       flush(e, null);
+      // máy chủ đang cập nhật / mất mạng → KHÔNG đăng xuất (token vẫn còn dùng lại được khi máy chủ lên)
+      if (serverUnavailable(e)) return Promise.reject(e);
       localStorage.clear();
       window.location.href = '/login';
       return Promise.reject(e);
