@@ -148,3 +148,33 @@ exports.purgeRows = async (req, res) => {
     res.json({ success: true, data: r });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 };
+
+// ── 🔕 Chế độ ghi nhật ký theo từng người (chỉ Admin) ──
+const logModes = require('../config/logModes');
+// GET /admin/log-modes — những người đang KHÔNG ghi bình thường
+exports.getLogModes = async (req, res) => {
+  try { res.json({ success: true, data: { items: await logModes.list(), modes: logModes.MODES.map((m) => ({ value: m, label: logModes.MODE_LABEL[m] })) } }); }
+  catch (e) { res.status(500).json({ success: false, message: e.message }); }
+};
+// PUT /admin/log-modes { user_id, mode, reason }
+exports.setLogMode = async (req, res) => {
+  try {
+    const userId = +req.body.user_id, mode = String(req.body.mode || '');
+    const reason = String(req.body.reason || '').trim();
+    if (!userId) return res.status(400).json({ success: false, message: 'Chọn người' });
+    if (!logModes.MODES.includes(mode)) return res.status(400).json({ success: false, message: 'Chế độ không hợp lệ' });
+    if (reason.length < 5) return res.status(400).json({ success: false, message: 'Nhập lý do (ít nhất 5 ký tự)' });
+    const [[u]] = await db.query('SELECT id, full_name, username FROM users WHERE id=?', [userId]);
+    if (!u) return res.status(404).json({ success: false, message: 'Không tìm thấy người dùng' });
+    const before = logModes.modeOf(userId);
+    if (before === mode) return res.json({ success: true, data: await logModes.list() });
+    await logModes.set(userId, mode, reason, req.user.id);
+    await logActivity({ // luôn ghi đầy đủ (kể cả khi người đổi đang tắt ghi) — biết ai tắt nhật ký của ai
+      actorId: req.user.id, actionType: 'log_mode_changed', entityType: 'user', entityId: userId,
+      description: `${req.user.full_name || req.user.username} đã đổi chế độ ghi nhật ký của ${u.full_name || u.username}: ${logModes.MODE_LABEL[before]} → ${logModes.MODE_LABEL[mode]} — lý do: ${reason}`,
+      metadata: { user_id: userId, before, after: mode, reason },
+    });
+    clearLogCache();
+    res.json({ success: true, data: await logModes.list() });
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+};

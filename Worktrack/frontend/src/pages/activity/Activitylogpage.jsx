@@ -63,6 +63,7 @@ const ACTION_META = {
   worklog_entry_deleted:    { icon: '🗑', color: C.danger,  bg: 'var(--wt-tint-danger)' },
   activity_log_purged:      { icon: '🧹', color: C.danger,  bg: 'var(--wt-tint-danger)' },
   activity_log_restored:    { icon: '♻️', color: '#17b26a', bg: 'var(--wt-tint-success)' },
+  log_mode_changed:         { icon: '🔕', color: '#7c3aed', bg: 'var(--wt-tint-violet)' },
 };
 const defaultMeta = { icon: '📝', color: 'var(--wt-text-3)', bg: 'var(--wt-surface-3)' };
 
@@ -118,6 +119,7 @@ const ACTION_LABELS = {
   worklog_entry_deleted:    'Xóa công việc hằng ngày',
   activity_log_purged:      'Xóa lịch sử của 1 người',
   activity_log_restored:    'Khôi phục lịch sử đã xóa',
+  log_mode_changed:         'Đổi chế độ ghi nhật ký',
 };
 
 // Thao tác do hệ thống tự chạy (VD: tự động chốt kỳ) không có người thực hiện
@@ -189,6 +191,7 @@ export default function ActivityLogPage() {
   const isAdmin = useAuth(s => s.user?.role === 'admin');
   const [reasonDialog, askReason] = useReasonDialog();
   const [showTrash, setShowTrash] = useState(false);
+  const [showModes, setShowModes] = useState(false);
   const actorInputRef = useRef(null);
   // bấm tên người trong bảng → lọc theo người đó
   const pickActor = (id, name) => { if (!id) return; setFilterActor(id); setActorSearchText(name || ''); setPage(1); };
@@ -326,6 +329,12 @@ export default function ActivityLogPage() {
           </button>
         )}
         {isAdmin && (
+          <button onClick={() => setShowModes(true)} title={t('al_modes_hint', { defaultValue: 'Tắt ghi / ghi tóm tắt nhật ký của từng người' })}
+            style={{ padding: '5px 12px', borderRadius: 7, border: `1.5px solid ${C.border}`, background: 'var(--wt-surface)', fontSize: 11, fontWeight: 600, cursor: 'pointer', color: 'var(--wt-text-2)', display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}>
+            🔕 {t('al_modes', { defaultValue: 'Chế độ ghi' })}
+          </button>
+        )}
+        {isAdmin && (
           <button onClick={() => setShowTrash(true)} title={t('al_trash_hint', { defaultValue: 'Các lần đã xóa lịch sử — khôi phục lại' })}
             style={{ padding: '5px 12px', borderRadius: 7, border: `1.5px solid ${C.border}`, background: 'var(--wt-surface)', fontSize: 11, fontWeight: 600, cursor: 'pointer', color: 'var(--wt-text-2)', display: 'flex', alignItems: 'center', gap: 5 }}>
             🗂 {t('al_trash', { defaultValue: 'Bản sao lưu' })}
@@ -432,6 +441,7 @@ export default function ActivityLogPage() {
       </div>
 
       {reasonDialog}
+      {showModes && <LogModesPanel t={t} fmtDt={fmtDt} users={users} askReason={askReason} onClose={() => setShowModes(false)} onChanged={load} />}
       {showTrash && <TrashPanel t={t} fmtDt={fmtDt} onClose={() => setShowTrash(false)} onRestore={restoreBatch} />}
 
       {/* Pagination */}
@@ -498,6 +508,94 @@ function TrashPanel({ t, fmtDt, onClose, onRestore }) {
               )}
             </div>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
+// 🔕 Chế độ ghi nhật ký theo từng người: Ghi bình thường / Ghi tóm tắt (không chi tiết) / Tắt ghi
+const MODE_LOOK = {
+  normal: { icon: '📝', label: 'Ghi bình thường', color: '#17b26a', bg: 'var(--wt-tint-success)' },
+  brief:  { icon: '📄', label: 'Ghi tóm tắt (không chi tiết)', color: '#f59e0b', bg: 'var(--wt-tint-warning)' },
+  off:    { icon: '🔕', label: 'Tắt ghi', color: '#e5384d', bg: 'var(--wt-tint-danger)' },
+};
+function LogModesPanel({ t, fmtDt, users, askReason, onClose, onChanged }) {
+  const [rows, setRows] = useState(null);
+  const [pick, setPick] = useState('');
+  const [mode, setMode] = useState('off');
+  const [busy, setBusy] = useState(false);
+  const load = () => api.get('/admin/log-modes', { cache: false }).then(r => setRows(r.data.data.items || [])).catch((e) => { notify(e); setRows([]); });
+  useEffect(() => { load(); }, []);
+  const label = (m) => t('al_mode_' + m, { defaultValue: MODE_LOOK[m].label });
+  const save = async (user, newMode) => {
+    const reason = await askReason(t('al_mode_q', { name: user.full_name, defaultValue: `Đổi chế độ ghi nhật ký của ${user.full_name}` }), [
+      `${user.full_name} → ${MODE_LOOK[newMode].icon} ${label(newMode)}`,
+      newMode === 'off' ? t('al_mode_off_note', { defaultValue: 'Từ giờ KHÔNG ghi bất cứ việc gì của người này (dòng đã ghi trước đó giữ nguyên).' })
+        : newMode === 'brief' ? t('al_mode_brief_note', { defaultValue: 'Từ giờ chỉ ghi: ai, lúc nào, loại việc, CV / đối tượng nào — không ghi mô tả chi tiết.' })
+        : t('al_mode_normal_note', { defaultValue: 'Ghi đầy đủ như bình thường.' }),
+      t('al_mode_audit_note', { defaultValue: 'Việc đổi chế độ này luôn được ghi lại trong nhật ký.' }),
+    ], { okLabel: `💾 ${t('save', { defaultValue: 'Lưu' })}`, hints: ['Tài khoản thử nghiệm', 'Tài khoản hệ thống / tự động', 'Theo yêu cầu của Manager', 'Trường hợp đặc biệt'] });
+    if (!reason) return false;
+    setBusy(true);
+    try {
+      const r = await api.put('/admin/log-modes', { user_id: user.id, mode: newMode, reason });
+      setRows(r.data.data || []); clearApiCache(); onChanged?.();
+      notify(t('al_mode_saved', { defaultValue: 'Đã lưu chế độ ghi nhật ký' }), 'success');
+      return true;
+    } catch (e) { notify(e); return false; } finally { setBusy(false); }
+  };
+  const pickedUser = users.find(u => u.full_name === pick);
+  const listed = new Set((rows || []).map(r => r.user_id));
+  return (
+    <div onMouseDown={e => e.target === e.currentTarget && onClose()}
+      style={{ position: 'fixed', inset: 0, zIndex: 400, background: 'rgba(15,23,41,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div style={{ width: 'min(760px, 100%)', maxHeight: '85vh', display: 'flex', flexDirection: 'column', background: 'var(--wt-surface)', borderRadius: 16, border: '1px solid var(--wt-line)', boxShadow: '0 24px 60px rgba(15,23,41,.3)', overflow: 'hidden' }}>
+        <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--wt-line)', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 800, fontSize: 14, color: 'var(--wt-ink)' }}>🔕 {t('al_modes_title', { defaultValue: 'Chế độ ghi nhật ký theo người' })}</div>
+            <div style={{ fontSize: 11.5, color: 'var(--wt-text-3)', marginTop: 2 }}>{t('al_modes_sub', { defaultValue: 'Mặc định ai cũng được ghi đầy đủ. Chọn người cần ghi tóm tắt hoặc tắt ghi cho các trường hợp đặc biệt.' })}</div>
+          </div>
+          <button onClick={onClose} aria-label="Đóng" style={{ width: 28, height: 28, borderRadius: 8, border: 'none', background: 'var(--wt-surface-3)', color: 'var(--wt-text-2)', cursor: 'pointer', fontSize: 15 }}>×</button>
+        </div>
+        {/* thêm người */}
+        <div style={{ padding: '12px 18px', borderBottom: '1px solid var(--wt-line)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', background: 'var(--wt-surface-2)' }}>
+          <input list="al-mode-users" value={pick} onChange={e => setPick(e.target.value)} placeholder={`🔍 ${t('al_mode_pick', { defaultValue: 'Gõ tên người…' })}`}
+            style={{ flex: '1 1 220px', padding: '7px 10px', borderRadius: 8, border: `1.5px solid ${pickedUser ? C.primary : 'var(--wt-line)'}`, fontSize: 12.5, outline: 'none', background: 'var(--wt-surface)', color: 'var(--wt-ink)' }} />
+          <datalist id="al-mode-users">{[...users].filter(u => !listed.has(u.id)).sort((a, b) => a.full_name.localeCompare(b.full_name, 'vi')).map(u => <option key={u.id} value={u.full_name} />)}</datalist>
+          <select value={mode} onChange={e => setMode(e.target.value)}
+            style={{ padding: '7px 10px', borderRadius: 8, border: '1.5px solid var(--wt-line)', fontSize: 12.5, background: 'var(--wt-surface)', color: 'var(--wt-ink)' }}>
+            <option value="brief">📄 {label('brief')}</option>
+            <option value="off">🔕 {label('off')}</option>
+          </select>
+          <button disabled={!pickedUser || busy} onClick={async () => { if (await save(pickedUser, mode)) setPick(''); }}
+            style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: pickedUser ? 'linear-gradient(135deg, #3654ff, #2440d6)' : 'var(--wt-disabled)', color: '#fff', fontSize: 12, fontWeight: 800, cursor: pickedUser ? 'pointer' : 'default' }}>
+            ＋ {t('al_mode_add', { defaultValue: 'Áp dụng' })}
+          </button>
+        </div>
+        <div style={{ overflow: 'auto', padding: 12 }}>
+          {rows === null && <div style={{ textAlign: 'center', padding: 24, color: 'var(--wt-text-4)' }}>⏳</div>}
+          {rows?.length === 0 && <div style={{ textAlign: 'center', padding: 28, color: 'var(--wt-text-4)', fontSize: 12 }}>{t('al_modes_empty', { defaultValue: 'Chưa có ai — mọi người đều đang được ghi đầy đủ' })}</div>}
+          {rows?.map(r => {
+            const look = MODE_LOOK[r.mode] || MODE_LOOK.normal;
+            const user = { id: r.user_id, full_name: r.full_name || r.username };
+            return (
+              <div key={r.user_id} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '10px 12px', border: '1px solid var(--wt-line)', borderRadius: 12, marginBottom: 8 }}>
+                <div style={{ flex: 1, minWidth: 0, fontSize: 12 }}>
+                  <div style={{ fontWeight: 800, color: 'var(--wt-ink)' }}>
+                    {user.full_name} <span style={{ fontWeight: 600, color: 'var(--wt-text-3)' }}>· {r.username}</span>
+                    <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 800, padding: '1px 8px', borderRadius: 8, background: look.bg, color: look.color }}>{look.icon} {label(r.mode)}</span>
+                  </div>
+                  <div style={{ color: 'var(--wt-text-3)', marginTop: 3 }}>{r.updated_by_name || '—'} · {fmtDt(r.updated_at)}{r.reason ? <> · <i>{r.reason}</i></> : null}</div>
+                </div>
+                <select value={r.mode} disabled={busy} onChange={e => save(user, e.target.value)} aria-label={t('al_mode_change', { defaultValue: 'Đổi chế độ' })}
+                  style={{ padding: '6px 8px', borderRadius: 8, border: '1.5px solid var(--wt-line)', fontSize: 12, background: 'var(--wt-surface)', color: 'var(--wt-ink)' }}>
+                  {['normal', 'brief', 'off'].map(m => <option key={m} value={m}>{MODE_LOOK[m].icon} {label(m)}</option>)}
+                </select>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

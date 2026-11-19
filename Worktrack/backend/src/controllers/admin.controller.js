@@ -182,7 +182,7 @@ exports.updateRequest = async (req, res) => {
   for (const k of ['deadline', 'started_at', 'completed_at', 'scored_at']) put(k, toSqlDt(b[k]));
   if (b.is_late !== undefined) set.is_late = b.is_late ? 1 : 0;
   // giờ DUYỆT hoàn thành (mốc tính ngày tự lưu trữ): vào "Hoàn thành" → bây giờ; rời khỏi Hoàn thành / Lưu trữ → xóa
-  if (set.status !== undefined && set.status !== before.status) {
+  if (set.status !== undefined && set.status !== before.status && await require('./requests.controller')._hasDoneAt()) {
     if (set.status === 'done') set.done_at = new Date();
     else if (set.status !== 'archived') set.done_at = null;
   }

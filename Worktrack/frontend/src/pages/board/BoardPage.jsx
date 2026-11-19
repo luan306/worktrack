@@ -5,6 +5,7 @@ import api, { clearApiCache } from '../../api/client';
 import useAuth from '../../store/authStore';
 import { onRealtime } from '../../lib/socket';
 import { useNow } from '../../lib/useNow';
+import LinkCard from '../../components/LinkCard'; // thẻ CV là link thật → chuột phải mở thẻ mới
 
 /* ============================================================
    DESIGN TOKENS
@@ -189,7 +190,7 @@ function RequestCard({ task, onNav, myId }) {
   const accentColor = overdue ? C.danger : near ? C.warning : priColor;
 
   return (
-    <div onClick={onNav} className="brd-card" style={{
+    <LinkCard href={`/requests?id=${task.id}`} onOpen={onNav} className="brd-card" style={{
       background: C.surface, borderRadius: 14,
       border: `1px solid ${mine ? C.primary : C.line}`,
       borderLeft: `5px solid ${accentColor}`,
@@ -238,7 +239,7 @@ function RequestCard({ task, onNav, myId }) {
           </div>
         )}
       </div>
-    </div>
+    </LinkCard>
   );
 }
 
@@ -246,7 +247,7 @@ function CompletedCard({ task, onNav }) {
   const { t } = useTranslation();
   const fmt = d => d ? new Date(d).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
   return (
-    <div onClick={onNav} className="brd-card" style={{ background: C.surface, borderRadius: 14, border: `1px solid ${C.line}`, overflow: 'hidden', cursor: 'pointer' }}>
+    <LinkCard href={`/requests?id=${task.id}`} onOpen={onNav} className="brd-card" style={{ background: C.surface, borderRadius: 14, border: `1px solid ${C.line}`, overflow: 'hidden', cursor: 'pointer' }}>
       <div style={{ padding: '11px 14px', display: 'flex', alignItems: 'center', gap: 9 }}>
         <div style={{ width: 26, height: 26, borderRadius: '50%', background: C.successSoft, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, flexShrink: 0, color: C.success }}>✓</div>
         <div style={{ fontSize: 13, fontWeight: 700, color: C.ink, flex: 1, minWidth: 0, fontFamily: FONT_SANS, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{task.title}</div>
@@ -257,7 +258,7 @@ function CompletedCard({ task, onNav }) {
         {task.completed_at && <MetaRow icon="✅" label={t('label_completed_at')} value={fmt(task.completed_at)} vc={C.success} />}
         {task.score != null && <MetaRow icon="⭐" label={t('label_score')} value={`${task.score}đ`} vc={C.primary} />}
       </div>
-    </div>
+    </LinkCard>
   );
 }
 
@@ -275,7 +276,7 @@ function ReviewCard({ task, onNav, canApprove }) {
     : t('board_waited_hours', { n: Math.max(1, Math.floor(waitMs / 3600000)), defaultValue: `Đã chờ ${Math.max(1, Math.floor(waitMs / 3600000))} giờ` });
   const waitColor = waitDays >= 3 ? C.danger : waitDays >= 1 ? C.warning : C.sub;
   return (
-    <div onClick={onNav} className="brd-card" style={{ background: C.surface, borderRadius: 14, border: `1px solid ${canApprove ? C.violet : C.line}`, borderLeft: `5px solid ${C.violet}`, overflow: 'hidden', cursor: 'pointer' }}>
+    <LinkCard href={`/requests?id=${task.id}`} onOpen={onNav} className="brd-card" style={{ background: C.surface, borderRadius: 14, border: `1px solid ${canApprove ? C.violet : C.line}`, borderLeft: `5px solid ${C.violet}`, overflow: 'hidden', cursor: 'pointer' }}>
       <div style={{ padding: '11px 14px', display: 'flex', alignItems: 'center', gap: 9 }}>
         <div style={{ width: 26, height: 26, borderRadius: '50%', background: C.violetSoft, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, flexShrink: 0 }}>⏳</div>
         <div style={{ fontSize: 13, fontWeight: 700, color: C.ink, flex: 1, minWidth: 0, fontFamily: FONT_SANS, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{task.title}</div>
@@ -292,7 +293,7 @@ function ReviewCard({ task, onNav, canApprove }) {
           {task.score == null && <Badge text={t('board_tag_unscored', 'Chưa có điểm')} bg={C.warningSoft} color={C.warning} />}
         </div>
       </div>
-    </div>
+    </LinkCard>
   );
 }
 

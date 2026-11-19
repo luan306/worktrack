@@ -9,6 +9,7 @@ import { useNow } from '../../lib/useNow';
 import { WithPresence } from '../../components/PresenceDot';
 import useTaskRoom from '../../lib/useTaskRoom';
 import { confirmDialog } from '../../components/ConfirmDialog';
+import LinkCard from '../../components/LinkCard';
 
 const C = {
   primary:'#3654ff', dark:'var(--wt-ink)', success:'#17b26a',
@@ -514,7 +515,7 @@ export default function RequestsPage() {
             const isUrgent = t2.deadline && !SUBMITTED.includes(t2.status) && t2.status!=='cancelled' && timeLeft<3600000;
             const isNew = t2.created_at && (now-new Date(t2.created_at).getTime()) < 24*60*60*1000;
             return (
-              <div key={t2.id} className="req-list-item" onClick={()=>setSelected(t2)}
+              <LinkCard key={t2.id} href={`/requests?id=${t2.id}`} className="req-list-item" onOpen={()=>setSelected(t2)}
                 style={{padding:'12px 14px',borderBottom:`1px solid var(--wt-surface-3)`,cursor:'pointer',background:isActive?'var(--wt-tint-primary)':'transparent',borderLeft:`3px solid ${isActive?C.primary:'transparent'}`}}
                 onMouseEnter={e=>{if(!isActive)e.currentTarget.style.background='var(--wt-surface-2)';}}
                 onMouseLeave={e=>{if(!isActive)e.currentTarget.style.background='transparent';}}>
@@ -538,7 +539,7 @@ export default function RequestsPage() {
                   {t2.deadline&&<Countdown deadline={t2.deadline} status={t2.status} completedAt={t2.completed_at}/>}
                   {t2.assignees?.length>0&&<div style={{display:'flex',gap:2,marginLeft:'auto'}}>{t2.assignees.slice(0,3).map(a=><Chip key={a.user_id} color={a.avatar_color||C.primary} name={a.full_name||'?'} size={18}/>)}</div>}
                 </div>
-              </div>
+              </LinkCard>
             );
           })}
           {!loading&&!filtered.length&&<div style={{textAlign:'center',padding:40,color:'var(--wt-text-4)',fontSize:13}}>{t('req_no_tasks')}</div>}

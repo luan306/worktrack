@@ -127,50 +127,52 @@ async function getRecipients(taskId, createdBy) {
   return ids;
 }
 
-// Auto-archive: CV "Hoàn thành" quá N ngày kể từ lúc Manager DUYỆT (done_at) → tự chuyển "Lưu trữ".
+// Auto-archive: CV "Hoàn thành" quá N ngày kể từ lúc Manager DUYỆT (done_at; CV cũ chưa có thì giờ nộp) → "Lưu trữ".
 // N do Admin chỉnh ở Quản trị → ⚙️ Cài đặt ("Tự lưu trữ CV hoàn thành sau", mặc định 6 ngày).
 // Trước đây đếm từ completed_at (lúc NỘP) → Manager duyệt chậm là CV bị lưu trữ gần như ngay sau khi duyệt.
 const archiveDays = () => require('../config/settings').num('request.archive_days');
 const CANCELLED_KEEP_DAYS = 30; // CV đã hủy còn hiện trong danh sách mặc định bao nhiêu ngày
 const ARCHIVE_CHECK_INTERVAL_MS = 60 * 60 * 1000; // mỗi giờ (câu lệnh rất nhẹ)
 
-// Cột done_at (giờ duyệt hoàn thành) — thêm 1 lần; CV đã xong từ trước lấy giờ trong nhật ký "Duyệt hoàn thành",
-// không có thì lấy giờ nộp. Giữ nguyên updated_at (không làm đổi thứ tự / "cập nhật lúc" của CV cũ).
-let doneAtReady = null;
-function ensureDoneAt() {
-  doneAtReady ||= (async () => {
-    const cols = await getColumns('request_tasks');
-    if (!cols.has('done_at')) {
+// Cột done_at (giờ duyệt hoàn thành) — chỉ THÊM CỘT (để trống), KHÔNG ghi gì vào CV đang có.
+//  • CV đã xong từ trước (done_at trống) → vẫn tính theo giờ nộp (completed_at) đúng như code cũ
+//    → cập nhật code KHÔNG làm CV nào đổi trạng thái / dữ liệu.
+//  • CV được duyệt SAU khi cập nhật → có done_at → tính từ lúc duyệt.
+//  • Thêm cột thất bại (vd tài khoản MySQL không có quyền ALTER) → mọi thứ chạy y như code cũ, không lỗi.
+let doneAtCol = null; // Promise<boolean>: bảng có cột done_at chưa
+function hasDoneAt() {
+  doneAtCol ||= (async () => {
+    try {
+      if ((await getColumns('request_tasks')).has('done_at')) return true;
       await db.query('ALTER TABLE request_tasks ADD COLUMN done_at DATETIME NULL AFTER completed_at');
       delete columnCache.request_tasks;
+      console.log('[auto-archive] Đã thêm cột done_at (giờ duyệt) — CV cũ giữ nguyên, vẫn tính theo giờ nộp');
+      return true;
+    } catch (e) {
+      console.error('[auto-archive] Không thêm được cột done_at — tiếp tục tính theo giờ nộp như cũ:', e.message);
+      delete columnCache.request_tasks;
+      return false;
     }
-    const [r] = await db.query(
-      `UPDATE request_tasks rt
-          SET rt.done_at = COALESCE((SELECT MAX(al.created_at) FROM activity_logs al
-                                      WHERE al.entity_type='request' AND al.entity_id=rt.id AND al.action_type='request_completed'),
-                                    rt.completed_at, rt.updated_at),
-              rt.updated_at = rt.updated_at
-        WHERE rt.status IN ('done','archived') AND rt.done_at IS NULL`);
-    if (r.affectedRows) console.log(`[auto-archive] Đã điền giờ duyệt cho ${r.affectedRows} CV cũ`);
-  })().catch((e) => { doneAtReady = null; throw e; });
-  return doneAtReady;
+  })();
+  return doneAtCol;
 }
+exports._hasDoneAt = hasDoneAt;
 
 async function archiveOldCompletedTasks() {
   try {
-    await ensureDoneAt();
+    const since = (await hasDoneAt()) ? 'COALESCE(done_at, completed_at)' : 'completed_at';
     const days = archiveDays();
     const [r] = await db.query(
       `UPDATE request_tasks
           SET status='archived'
         WHERE status='done'
-          AND COALESCE(done_at, completed_at) IS NOT NULL
-          AND COALESCE(done_at, completed_at) < (NOW() - INTERVAL ? DAY)`,
+          AND ${since} IS NOT NULL
+          AND ${since} < (NOW() - INTERVAL ? DAY)`,
       [days]
     );
     if (r.affectedRows) {
       cache.clear('req:');
-      console.log(`[auto-archive] Đã lưu trữ ${r.affectedRows} CV hoàn thành (duyệt) quá ${days} ngày`);
+      console.log(`[auto-archive] Đã lưu trữ ${r.affectedRows} CV hoàn thành quá ${days} ngày`);
     }
   } catch (e) {
     console.error('[auto-archive] lỗi:', e.message);
@@ -496,7 +498,7 @@ exports.update = async (req, res) => {
         }
         // Manager duyệt → done + tính is_late
         fields.push('status=?'); vals.push('done');
-        fields.push('done_at=NOW()'); // mốc tính ngày tự lưu trữ
+        if (await hasDoneAt()) fields.push('done_at=NOW()'); // mốc tính ngày tự lưu trữ
         // Admin chuyển thẳng sang "done" (không qua nộp) → vẫn phải có giờ hoàn thành để Dashboard tính điểm
         if (!task.completed_at && completed_at === undefined) { fields.push('completed_at=?'); vals.push(now); }
         // đặt SAU completed_at / deadline: MySQL gán từ trái sang phải nên thấy giá trị vừa cập nhật
@@ -508,7 +510,7 @@ exports.update = async (req, res) => {
     }
 
     // rời khỏi Hoàn thành (vd Admin đổi trạng thái về Đang làm) → bỏ giờ duyệt cũ
-    if (statusChanged && !['done', 'archived'].includes(status) && ['done', 'archived'].includes(task.status)) fields.push('done_at=NULL');
+    if (statusChanged && !['done', 'archived'].includes(status) && ['done', 'archived'].includes(task.status) && await hasDoneAt()) fields.push('done_at=NULL');
 
     // Chấm RIÊNG từng người: assignee_scores = [{ user_id, score }]
     let perPerson = null;

@@ -11,7 +11,7 @@ const CATALOG = [
   { key: 'request.multi_main', group: 'Công việc yêu cầu', label: 'Cho phép NHIỀU người làm CHÍNH trong 1 CV',
     desc: 'BẬT → chọn được nhiều người làm chính (vẫn phải có ít nhất 1 người chính). TẮT → mỗi CV chỉ 1 người chính: chọn người khác làm chính thì người cũ tự chuyển sang hỗ trợ. CV đang có nhiều người chính vẫn giữ nguyên khi tắt.', default: true },
   { key: 'request.archive_days', type: 'number', min: 1, max: 365, unit: 'ngày', group: 'Công việc yêu cầu', label: 'Tự lưu trữ CV hoàn thành sau',
-    desc: 'Tính từ lúc Manager DUYỆT hoàn thành (không phải lúc nhân viên nộp). Quá số ngày này CV tự chuyển sang Lưu trữ: ẩn khỏi danh sách CV cho gọn, nhưng điểm vẫn tính trên Bảng điều khiển và Admin vẫn tìm / sửa được ở Quản trị → Sửa CV. Máy chủ kiểm tra mỗi giờ.', default: 6 },
+    desc: 'Tính từ lúc Manager DUYỆT hoàn thành (không phải lúc nhân viên nộp; CV đã duyệt trước bản cập nhật này vẫn tính theo giờ nộp như trước). Quá số ngày này CV tự chuyển sang Lưu trữ: ẩn khỏi danh sách CV cho gọn, nhưng điểm vẫn tính trên Bảng điều khiển và Admin vẫn tìm / sửa được ở Quản trị → Sửa CV. Máy chủ kiểm tra mỗi giờ.', default: 6 },
   // ĐÃ CHUYỂN sang Quản trị → 🔀 Quy trình (chỉ còn dùng làm giá trị ban đầu khi quy trình chưa lưu lần nào)
   { key: 'daily.manager_after_leader', hidden: true, group: 'CV Hằng ngày', label: 'Manager chỉ thấy CV hằng ngày SAU KHI Leader đã chấm',
     desc: 'Ngày nào Leader chưa chấm → Manager chỉ thấy "⏳ Chờ Leader chấm", chưa xem nội dung, chưa chấm được, không tính vào "Chờ chấm" và không nhận nhắc / báo ngay. Leader chấm xong là hiện ngay. Người không có Leader trong nhóm (vd. chính các Leader) → Manager vẫn xem và chấm như bình thường.', default: false },

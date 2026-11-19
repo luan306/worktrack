@@ -189,6 +189,7 @@ require('./cron/scoreAutoLock.cron');
 require('./config/indexes').ensureIndexes();
 require('./config/permissions').init(); // bảng phân quyền (tự tạo nếu chưa có)
 require('./config/settings').init();    // cài đặt thông báo (Admin bật / tắt)
+require('./config/logModes').init();    // chế độ ghi nhật ký theo từng người (Nhật ký → 🔕 Chế độ ghi)
 require('./services/approvalService').init(); // yêu cầu cần Leader nhóm khác duyệt
 require('./config/access').init();
 require('./config/workflow').init();        // quy trình (Quản trị → 🔀 Quy trình)          // bộ phân quyền mới — chạy song song (chỉ so sánh)

@@ -38,7 +38,7 @@ function ReasonDialog({ title, lines, opts = {}, onCancel, onOk }) {
   }, [onCancel]);
   return (
     <div onMouseDown={e => e.target === e.currentTarget && onCancel()}
-      style={{ position: 'fixed', inset: 0, zIndex: 400, background: 'rgba(15,23,41,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      style={{ position: 'fixed', inset: 0, zIndex: 620, background: 'rgba(15,23,41,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
       <div style={{ ...card, width: 'min(560px, 100%)', maxHeight: '90vh', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 60px rgba(15,23,41,.3)' }}>
         <div style={{ padding: '14px 18px', borderBottom: `1px solid ${C.line}`, fontWeight: 800, color: C.ink, fontSize: 14 }}>📝 {title}</div>
         <div style={{ padding: '14px 18px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>

@@ -165,6 +165,8 @@ router.get('/activity-logs/action-types',auth.can('log.view', { perms: ['log.vie
 router.get ('/admin/activity-logs/purge-preview',        auth(['admin']), alC.purgePreview);
 router.post('/admin/activity-logs/purge',                auth(['admin']), alC.purge);
 router.post('/admin/activity-logs/purge-rows',           auth(['admin']), alC.purgeRows);
+router.get ('/admin/log-modes',                          auth(['admin']), alC.getLogModes);   // 🔕 chế độ ghi nhật ký từng người
+router.put ('/admin/log-modes',                          auth(['admin']), alC.setLogMode);
 router.get ('/admin/activity-logs/deletions',            auth(['admin']), alC.deletions);
 router.post('/admin/activity-logs/deletions/:id/restore', auth(['admin']), alC.restore);
 
