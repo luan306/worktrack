@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import api, { clearApiCache } from '../../api/client';
@@ -6,6 +6,8 @@ import useAuth from '../../store/authStore';
 import { onRealtime } from '../../lib/socket';
 import { useNow } from '../../lib/useNow';
 import LinkCard from '../../components/LinkCard'; // thẻ CV là link thật → chuột phải mở thẻ mới
+import { fetchChanged, mergeRows } from '../../lib/liveRequests';
+const BOARD_STATUSES = 'pending,assigned,in_progress,scoring,reviewing,done'; // các CV hiện trên Bảng tổng quan
 
 /* ============================================================
    DESIGN TOKENS
@@ -486,31 +488,42 @@ export default function BoardPage() {
     });
   };
 
+  // Chia danh sách CV vào 3 cột (dùng chung cho tải lần đầu + cập nhật từng phần realtime)
+  const rawRef = useRef([]);
+  const distribute = useCallback((list) => {
+    rawRef.current = list;
+    setRequests(sortByUrgency(list.filter(tk => !['reviewing', 'done'].includes(tk.status))));
+    // Chờ lâu nhất lên đầu để Manager duyệt trước
+    setReviewing(list.filter(tk => tk.status === 'reviewing')
+      .sort((a, b) => new Date(a.completed_at || a.created_at) - new Date(b.completed_at || b.created_at)));
+    setCompletedAll(list.filter(tk => tk.status === 'done'));
+  }, []);
   const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
       // 1 lần gọi cho mọi trạng thái của luồng Yêu cầu → Chờ duyệt → Hoàn thành
       const [gRes, rRes] = await Promise.all([
         api.get('/groups'),
-        api.get(`/requests?status=pending,assigned,in_progress,scoring,reviewing,done&_t=${Date.now()}`),
+        api.get(`/requests?status=${BOARD_STATUSES}&_t=${Date.now()}`),
       ]);
-      const list = rRes.data.data || [];
-      setRequests(sortByUrgency(list.filter(tk => !['reviewing', 'done'].includes(tk.status))));
-      // Chờ lâu nhất lên đầu để Manager duyệt trước
-      setReviewing(list.filter(tk => tk.status === 'reviewing')
-        .sort((a, b) => new Date(a.completed_at || a.created_at) - new Date(b.completed_at || b.created_at)));
-      setCompletedAll(list.filter(tk => tk.status === 'done'));
+      distribute(rRes.data.data || []);
       setAllGroups(gRes.data.data || []);
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
-  }, []);
-  useEffect(() => { if (user) fetchAll(); }, [user, fetchAll]);
+  }, [distribute]);
+  useEffect(() => { if (user?.id) fetchAll(); }, [user?.id, fetchAll]); // theo MÃ người dùng: hỏi lại quyền (bản user mới) không làm tải lại cả bảng
 
   // 📡 Realtime — tự cập nhật cột "Yêu cầu"/"Hoàn thành" khi có CV mới/đổi trạng thái/gán người..
   useEffect(() => {
     if (!user?.id) return;
-    return onRealtime('requests:updated', () => { clearApiCache(); fetchAll(); });
-  }, [user?.id, fetchAll]);
+    // chỉ hỏi lại các CV vừa đổi, cùng bộ lọc trạng thái của bảng (lib/liveRequests.js); nối lại sau rớt mạng → tải lại toàn bộ
+    return onRealtime('requests:updated', async (events) => {
+      clearApiCache();
+      const ch = await fetchChanged(events, { status: BOARD_STATUSES });
+      if (ch.full) return fetchAll();
+      distribute(mergeRows(rawRef.current, ch.rows, ch.ids));
+    });
+  }, [user?.id, fetchAll, distribute]);
 
   const localeMap = { vi: 'vi-VN', en: 'en-US', ja: 'ja-JP' };
   const currentLocale = localeMap[i18n.language] || 'vi-VN';

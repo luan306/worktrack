@@ -1,6 +1,6 @@
 // Chế độ ghi Nhật ký hoạt động theo TỪNG NGƯỜI (Admin chỉnh ở trang Nhật ký → 🔕 Chế độ ghi):
 //   normal : ghi đầy đủ như bình thường (mặc định — không lưu dòng nào)
-//   brief  : ghi TÓM TẮT — ai, lúc nào, loại việc, CV / đối tượng nào; BỎ mô tả chi tiết + dữ liệu kèm theo
+//   brief  : ghi TÓM TẮT — ai, lúc nào, loại việc, CV nào (mã + tên CV); BỎ mô tả chi tiết + dữ liệu kèm theo
 //   off    : KHÔNG ghi gì của người đó
 // Áp dụng ở 1 chỗ duy nhất: services/activityLogService.js (mọi chỗ ghi log đều đi qua đó).
 // Chỉ ảnh hưởng các việc làm TỪ LÚC đổi chế độ; dòng đã ghi trước đó giữ nguyên.
@@ -30,19 +30,34 @@ async function init() {
   } catch (e) { console.error('[log-modes] lỗi khởi tạo (ghi bình thường cho mọi người):', e.message); }
 }
 // Dự phòng: nạp lại mỗi phút (nếu sau này chạy nhiều backend cùng lúc)
-setInterval(() => { if (ready) reload().catch(() => {}); }, 60 * 1000).unref();
+// Nạp lại mỗi phút; lúc khởi động lỗi (MySQL chưa sẵn sàng…) thì thử khởi tạo lại — không kẹt ở quyền mặc định mãi
+setInterval(() => { (ready ? reload() : init()).catch(() => {}); }, 60 * 1000).unref();
 
 const modeOf = (userId) => (userId ? modes.get(+userId) || 'normal' : 'normal');
 
 const ENTITY = { request: 'CV', user: 'Tài khoản', group: 'Nhóm', setting: 'Cài đặt', worklog: 'Công việc hằng ngày', daily: 'Công việc hằng ngày' };
+// Tên CV cho dòng tóm tắt: tra bảng CV (chính xác, kể cả tên có dấu ngoặc kép — chỉ chạy cho người đang ghi tóm tắt);
+// CV vừa bị xóa (không còn trong bảng) → lấy từ mô tả gốc dạng … CV #12 "Tên CV" …; không có nữa thì chỉ ghi mã
+async function requestTitle(entry) {
+  try {
+    const [[r]] = await db.query('SELECT title FROM request_tasks WHERE id=?', [entry.entityId]);
+    if (r?.title) return r.title;
+  } catch { /* lỗi đọc → thử lấy từ mô tả */ }
+  // tên có thể chứa dấu " → dừng ở dấu " nằm ngay trước phần sau của câu: ' (…', ':', ' — ', ';' hoặc hết câu
+  return new RegExp(`#${entry.entityId}\\s+"(.*?)"(?=\\s*(?:\\(|:|—|;|$))`).exec(entry.description || '')?.[1] || null;
+}
+const short = (t) => (t.length > 120 ? t.slice(0, 120) + '…' : t);
+
 // Áp chế độ cho 1 dòng log: null = bỏ (không ghi) · trả về dòng (có thể đã rút gọn)
-function apply(entry) {
+async function apply(entry) {
   if (ALWAYS_FULL.has(entry.actionType)) return entry;
   const m = modeOf(entry.actorId);
   if (m === 'off') return null;
   if (m === 'brief') {
     const what = ENTITY[entry.entityType] || entry.entityType || '';
-    return { ...entry, description: `(ghi tóm tắt) ${what}${entry.entityId ? ` #${entry.entityId}` : ''}`.trim(), metadata: null };
+    const title = entry.entityType === 'request' && entry.entityId ? await requestTitle(entry) : null;
+    return { ...entry, metadata: null,
+      description: `(ghi tóm tắt) ${what}${entry.entityId ? ` #${entry.entityId}` : ''}${title ? ` "${short(title)}"` : ''}`.trim() };
   }
   return entry;
 }

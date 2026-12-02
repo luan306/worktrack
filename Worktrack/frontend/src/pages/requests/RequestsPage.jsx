@@ -10,6 +10,7 @@ import { WithPresence } from '../../components/PresenceDot';
 import useTaskRoom from '../../lib/useTaskRoom';
 import { confirmDialog } from '../../components/ConfirmDialog';
 import LinkCard from '../../components/LinkCard';
+import { fetchChanged, mergeRows } from '../../lib/liveRequests';
 
 const C = {
   primary:'#3654ff', dark:'var(--wt-ink)', success:'#17b26a',
@@ -371,7 +372,13 @@ export default function RequestsPage() {
   // 📡 Realtime — tự cập nhật danh sách khi có CV mới/đổi trạng thái/gán người..
   useEffect(()=>{
     if (!user?.id) return;
-    return onRealtime('requests:updated', () => { clearApiCache(); reload(); });
+    // chỉ hỏi lại các CV vừa đổi (lib/liveRequests.js); nối lại sau rớt mạng / quá nhiều thay đổi → tải lại toàn bộ
+    return onRealtime('requests:updated', async (events) => {
+      clearApiCache();
+      const ch = await fetchChanged(events);
+      if (ch.full) return reload();
+      setTasks(prev => mergeRows(prev, ch.rows, ch.ids));
+    });
   }, [user?.id]);
 
   // Trợ lý Leader chỉ chọn được nhóm mình thuộc và người trong các nhóm đó (server cũng kiểm tra lại)

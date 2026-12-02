@@ -32,13 +32,14 @@ exports.list = async (req, res) => {
     const [cnt, [rows]] = await Promise.all([
       cache.wrap('al:count:' + JSON.stringify(params) + where, 30000,
         async () => (await db.query(`SELECT COUNT(*) as cnt FROM activity_logs al ${where}`, params))[0][0].cnt),
+      // "Deferred join": tìm 30 id của trang trước (chỉ đọc index thời gian, rất nhẹ) rồi mới lấy đủ cột của đúng 30 dòng đó.
+      // Trước đây trang sâu (vd trang 500 / 500.000 dòng) MySQL bỏ index → đọc + sắp xếp cả bảng (~1s).
       db.query(
         `SELECT al.*, u.full_name as actor_name, u.avatar_color as actor_color
-         FROM activity_logs al
+         FROM (SELECT al.id FROM activity_logs al ${where} ORDER BY al.created_at DESC, al.id DESC LIMIT ? OFFSET ?) pick
+         JOIN activity_logs al ON al.id = pick.id
          LEFT JOIN users u ON u.id=al.actor_id
-         ${where}
-         ORDER BY al.created_at DESC
-         LIMIT ? OFFSET ?`,
+         ORDER BY al.created_at DESC, al.id DESC`,
         [...params, l, offset]),
     ]);
 

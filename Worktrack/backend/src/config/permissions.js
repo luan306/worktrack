@@ -62,7 +62,8 @@ async function init() {
   catch (e) { console.error('[perm] lỗi khởi tạo phân quyền (dùng quyền mặc định):', e.message); }
 }
 // Dự phòng: nạp lại mỗi phút (nếu sau này chạy nhiều backend cùng lúc)
-setInterval(() => { if (ready) reload().catch(() => {}); }, 60 * 1000).unref();
+// Nạp lại mỗi phút; lúc khởi động lỗi (MySQL chưa sẵn sàng…) thì thử khởi tạo lại — không kẹt ở quyền mặc định mãi
+setInterval(() => { (ready ? reload() : init()).catch(() => {}); }, 60 * 1000).unref();
 
 const roleDefault = (role, key) => !!CATALOG.find(p => p.key === key)?.roles.includes(role);
 function roleHas(role, key) {

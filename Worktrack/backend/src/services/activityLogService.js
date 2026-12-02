@@ -3,7 +3,7 @@ const logModes = require('../config/logModes'); // chế độ ghi theo từng n
 
 // Ghi 1 dòng log hoạt động — dùng ở khắp các controller khi có hành động quan trọng cần lưu vết
 async function logActivity(entry) {
-  const e = logModes.apply(entry);
+  const e = await logModes.apply(entry);
   if (!e) return; // người này đang TẮT ghi nhật ký
   const { actorId, actionType, entityType, entityId = null, description, metadata = null } = e;
   try {
@@ -18,7 +18,7 @@ async function logActivity(entry) {
 
 // Ghi nhiều dòng log trong 1 câu INSERT (thay vì await logActivity() trong vòng lặp)
 async function logActivities(all) {
-  const entries = all.map(logModes.apply).filter(Boolean);
+  const entries = (await Promise.all(all.map(logModes.apply))).filter(Boolean);
   if (!entries.length) return;
   try {
     await db.query(

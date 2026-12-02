@@ -13,8 +13,12 @@ const useAuth = create((set, get) => ({
     const { access_token, refresh_token, user } = data.data;
     localStorage.setItem('access_token', access_token);
     localStorage.setItem('refresh_token', refresh_token);
-    set({ user, authenticated: true });
-    return user;
+    // API đăng nhập chỉ trả thông tin cơ bản, KHÔNG có danh sách quyền / tính năng → lấy đủ từ /auth/me
+    // (trước đây đăng nhập xong không thấy nút "Tạo CV"… phải F5 mới có)
+    let full = user;
+    try { full = (await api.get('/auth/me', { cache: false })).data.data; } catch { /* lỗi mạng → tạm dùng bản cơ bản */ }
+    set({ user: full, authenticated: true, loading: false, serverWaiting: false });
+    return full;
   },
 
   logout: async () => {

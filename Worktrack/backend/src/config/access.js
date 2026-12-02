@@ -284,7 +284,8 @@ async function init() {
     console.log(`[access] phân quyền theo hành động sẵn sàng (${rules.size} mục Admin đã chỉnh)`);
   } catch (e) { console.error('[access] lỗi khởi tạo (dùng quyền như cũ):', e.message); }
 }
-setInterval(() => { if (rulesReady) loadRules().catch(() => {}); }, 60 * 1000).unref();
+// Nạp lại mỗi phút; lúc khởi động lỗi (MySQL chưa sẵn sàng…) thì thử khởi tạo lại — không kẹt ở quyền mặc định mãi
+setInterval(() => { (rulesReady ? loadRules() : init()).catch(() => {}); }, 60 * 1000).unref();
 
 // ── Admin chỉnh ────────────────────────────────────────────────────────
 const ROLE_LIST = ['manager', 'leader', 'assistant', 'user'];

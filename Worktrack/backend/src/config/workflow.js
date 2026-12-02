@@ -36,7 +36,8 @@ async function init() {
     await load();
   } catch (e) { console.error('[workflow] lỗi khởi tạo (dùng như cũ):', e.message); }
 }
-setInterval(() => { if (ready) load().catch(() => {}); }, 60 * 1000).unref();
+// Nạp lại mỗi phút; lúc khởi động lỗi (MySQL chưa sẵn sàng…) thì thử khởi tạo lại — không kẹt ở quyền mặc định mãi
+setInterval(() => { (ready ? load() : init()).catch(() => {}); }, 60 * 1000).unref();
 
 const legacyDaily = () => (require('./settings').on('daily.manager_after_leader')
   ? { first: 'leader', review: true, see: 'after', approve: false }

@@ -185,21 +185,27 @@ setInterval(archiveOldCompletedTasks, ARCHIVE_CHECK_INTERVAL_MS);
 // Export để có thể gọi thủ công (vd. từ 1 route admin "chốt lưu trữ ngay") hoặc gọi trong test
 exports._archiveOldCompletedTasks = archiveOldCompletedTasks;
 
+// Cột KHÔNG trả trong danh sách: văn bản dài, danh sách không dùng (xem đầy đủ ở GET /requests/:id).
+// 60.000 CV thử tải: trả cả mô tả → 26MB / 2,9s; bỏ đi + lấy người làm bằng 1 câu riêng → nhẹ & nhanh hơn nhiều.
+const LIST_SKIP_COLS = new Set(['description', 'tools']);
 exports.list = async (req, res) => {
   try {
     const { status, group_id, assigned_to, created_by, search, include_archived, page, limit } = req.query;
+    // ?ids=1,2,3 — CẬP NHẬT TỪNG PHẦN: giao diện nhận "CV #x vừa đổi" → chỉ hỏi lại đúng các CV đó, CÙNG bộ lọc của trang;
+    // CV nào còn thuộc danh sách thì trả về (để thay / thêm), không có trong kết quả = gỡ khỏi danh sách.
+    // Mọi người hỏi cùng CV → cùng khóa cache → máy chủ chỉ chạy SQL 1 lần (cache bị xóa mỗi khi CV đổi).
+    const ids = req.query.ids ? [...new Set(String(req.query.ids).split(',').map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 200) : null;
+    if (req.query.ids && !ids.length) return res.json({ success: true, data: [] });
     // Cache ngắn + gộp request trùng
-    const cKey = 'req:list:' + JSON.stringify([status, group_id, assigned_to, created_by, search, include_archived, page, limit]);
+    const cKey = 'req:list:' + JSON.stringify([status, group_id, assigned_to, created_by, search, include_archived, page, limit, ids]);
     await sendCachedJson(req, res, cKey, 30000, async () => {
+    // Lấy mọi cột trừ văn bản dài (đọc theo bảng thật → cột thêm sau này tự có trong danh sách)
+    const cols = [...(await getColumns('request_tasks'))].filter(c => !LIST_SKIP_COLS.has(c)).map(c => `rt.\`${c}\``).join(', ');
     let sql = `
-      SELECT rt.*, u.full_name as creator_name, u.avatar_color as creator_color,
-             g.name as group_name,
-             GROUP_CONCAT(DISTINCT CONCAT(a.user_id,':',a.role,':',au.full_name,':',COALESCE(au.avatar_color,'')) SEPARATOR '|') as assignees_raw
+      SELECT ${cols}, u.full_name as creator_name, u.avatar_color as creator_color, g.name as group_name
       FROM request_tasks rt
       LEFT JOIN users u ON u.id=rt.created_by
       LEFT JOIN \`groups\` g ON g.id=rt.group_id
-      LEFT JOIN request_task_assignees a ON a.task_id=rt.id
-      LEFT JOIN users au ON au.id=a.user_id
       WHERE 1=1
     `;
     const p = [];
@@ -214,7 +220,8 @@ exports.list = async (req, res) => {
     if (created_by)  { sql += ' AND rt.created_by=?'; p.push(created_by); }
     if (search)      { sql += ' AND rt.title LIKE ?'; p.push(`%${search}%`); }
     if (assigned_to) { sql += ' AND EXISTS (SELECT 1 FROM request_task_assignees WHERE task_id=rt.id AND user_id=?)'; p.push(assigned_to); }
-    sql += ' GROUP BY rt.id ORDER BY rt.created_at DESC';
+    if (ids)         { sql += ' AND rt.id IN (?)'; p.push(ids); }
+    sql += ' ORDER BY rt.created_at DESC, rt.id DESC';
 
     // ⚠️ Phân trang — CHỈ áp dụng khi caller CHỦ ĐỘNG gửi page/limit
     if (page || limit) {
@@ -225,14 +232,20 @@ exports.list = async (req, res) => {
     }
 
     const [rows] = await db.query(sql, p);
-    return rows.map(r => ({
-      ...r,
-      assignees: r.assignees_raw ? r.assignees_raw.split('|').map(s => {
-        const [user_id, role, full_name, avatar_color] = s.split(':');
-        return { user_id: +user_id, role, full_name, avatar_color };
-      }) : [],
-      assignees_raw: undefined,
-    }));
+    // Người làm: 1 câu theo danh sách id (trước đây GROUP_CONCAT rồi tách chuỗi theo ':' → tên có ':' / '|' bị tách sai)
+    const byTask = new Map();
+    for (let i = 0; i < rows.length; i += 5000) {
+      const ids = rows.slice(i, i + 5000).map(r => r.id);
+      const [as] = await db.query(
+        `SELECT a.task_id, a.user_id, a.role, u.full_name, u.avatar_color
+           FROM request_task_assignees a JOIN users u ON u.id=a.user_id
+          WHERE a.task_id IN (?) ORDER BY a.task_id, a.id`, [ids]);
+      for (const a of as) {
+        if (!byTask.has(a.task_id)) byTask.set(a.task_id, []);
+        byTask.get(a.task_id).push({ user_id: a.user_id, role: a.role, full_name: a.full_name, avatar_color: a.avatar_color || '' });
+      }
+    }
+    return rows.map(r => ({ ...r, assignees: byTask.get(r.id) || [] }));
     });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 };

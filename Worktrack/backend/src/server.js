@@ -175,24 +175,34 @@ function getLocalIp() {
 }
 
 const PORT = process.env.PORT || 3001;
-// ⚠️ Đổi app.listen(...) thành server.listen(...)
-server.listen({ port: PORT, backlog: 4096 }, () => {
-  const localIp = getLocalIp();
-  console.log(`🚀 WorkTrack API → http://localhost:${PORT}`);
-  console.log(`🌐 LAN            → http://${localIp}:${PORT}`);
-  console.log(`🔌 Socket.IO đã sẵn sàng`);
+// ⚠️ NẠP XONG phân quyền / cài đặt / quy trình RỒI MỚI mở cổng nhận request.
+// Trước đây mở cổng trước → ngay sau khi cập nhật code, mọi tab nối lại cùng lúc hỏi /auth/me đúng lúc bảng quyền
+// chưa nạp → nhận quyền MẶC ĐỊNH (mất quyền Admin cấp riêng: vd nút "Tạo CV") tới khi F5.
+// Trong lúc chờ (thường < 1 giây) nginx trả 502 → giao diện tự thử lại + hiện "Hệ thống đang cập nhật".
+// MySQL chậm / lỗi → tối đa 15 giây vẫn mở cổng (các bảng quyền tự thử nạp lại mỗi phút).
+const STARTUP_TIMEOUT_MS = 15 * 1000;
+const startupTasks = [
+  require('./config/permissions').init(),      // bảng phân quyền (tự tạo nếu chưa có)
+  require('./config/settings').init(),         // cài đặt hệ thống (Admin bật / tắt)
+  require('./config/logModes').init(),         // chế độ ghi nhật ký theo từng người (Nhật ký → 🔕 Chế độ ghi)
+  require('./services/approvalService').init(),// yêu cầu cần Leader nhóm khác duyệt
+  require('./config/access').init(),           // bộ phân quyền theo hành động (Quản trị → 🔐 Phân quyền)
+  require('./config/workflow').init(),         // quy trình (Quản trị → 🔀 Quy trình)
+].map((p) => Promise.resolve(p).catch((e) => console.error('[startup]', e?.message || e)));
+// index cần thiết: chạy nền như trước (có thể lâu trên bảng lớn, không liên quan quyền) → không bắt chờ
+require('./config/indexes').ensureIndexes();
+const startedAt = Date.now();
+Promise.race([Promise.all(startupTasks), new Promise((r) => setTimeout(r, STARTUP_TIMEOUT_MS))]).then(() => {
+  server.listen({ port: PORT, backlog: 4096 }, () => {
+    const localIp = getLocalIp();
+    console.log(`🚀 WorkTrack API → http://localhost:${PORT}  (nạp cấu hình ${Date.now() - startedAt}ms)`);
+    console.log(`🌐 LAN            → http://${localIp}:${PORT}`);
+    console.log(`🔌 Socket.IO đã sẵn sàng`);
+  });
 });
 
 // ── Tự động chốt kỳ + xuất Excel + reset điểm (00:00 ngày 01/04 và 01/10) ──
 require('./cron/scoreAutoLock.cron');
-// ── Bảo trì DB: index cần thiết + dọn token hết hạn / thông báo cũ ──
-require('./config/indexes').ensureIndexes();
-require('./config/permissions').init(); // bảng phân quyền (tự tạo nếu chưa có)
-require('./config/settings').init();    // cài đặt thông báo (Admin bật / tắt)
-require('./config/logModes').init();    // chế độ ghi nhật ký theo từng người (Nhật ký → 🔕 Chế độ ghi)
-require('./services/approvalService').init(); // yêu cầu cần Leader nhóm khác duyệt
-require('./config/access').init();
-require('./config/workflow').init();        // quy trình (Quản trị → 🔀 Quy trình)          // bộ phân quyền mới — chạy song song (chỉ so sánh)
 require('./cron/maintenance.cron');
 // ── Nhắc chấm điểm (leader) + nhắc ghi việc (nhân viên) — 08:00 sáng T2–T6 ──
 require('./cron/worklogReminder.cron')(io);
