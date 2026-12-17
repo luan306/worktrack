@@ -153,6 +153,8 @@ router.get ('/admin/workflow',             auth(['admin']), adC.getWorkflow);
 router.put ('/admin/workflow',             auth(['admin']), adC.setWorkflow);
 router.post('/admin/workflow/preview',     auth(['admin']), adC.previewWorkflow);
 router.put ('/admin/settings',             auth(['admin']), adC.setSetting);
+router.get ('/admin/score-overflow',        auth(['admin']), adC.scoreOverflow);
+router.post('/admin/score-clamp',           auth(['admin']), adC.scoreClamp);
 // Ủy quyền: Leader / Manager cấp-thu hồi quyền cấp Leader cho nhân viên nhóm mình (quyền perm.delegate)
 router.get ('/permissions/roles',          auth.can(['user.create', 'user.import', 'user.change_role'], { perms: ['user.manage', 'user.import'] }), adC.roleSummary);
 router.get ('/permissions/delegate',       auth.can('perm.delegate', { perms: ['perm.delegate'] }), adC.getDelegation);

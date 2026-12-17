@@ -211,13 +211,14 @@ function Section({id,icon,title,extra,children,defaultOpen=true}){
 const TASK_ROW = 'task';
 function AssigneeScoring({ task, hint, tone = C.primary, bg = 'var(--wt-tint-primary)', border = 'var(--wt-tint-primary-bd)', actions }) {
   const { t } = useTranslation();
+  const maxScore = useAuth(s => s.user?.features?.max_score) || 10;
   const perPerson = (task.assignees || []).length > 0;
   const people = perPerson ? task.assignees : [{ user_id: TASK_ROW, full_name: t('req_task_score', 'Điểm công việc'), score: task.score }];
   const [vals, setVals] = useState(() => Object.fromEntries(people.map(a => [a.user_id, a.score ?? task.score ?? ''])));
   const [err, setErr] = useState('');
   const setOne = (id, v) => { setVals(x => ({ ...x, [id]: v })); setErr(''); };
   const setAll = (v) => { setVals(Object.fromEntries(people.map(a => [a.user_id, v]))); setErr(''); };
-  const valid = (v) => v !== '' && v != null && Number.isFinite(+v) && +v >= 0 && +v <= 10;
+  const valid = (v) => v !== '' && v != null && Number.isFinite(+v) && +v >= 0 && +v <= maxScore;
   const filled = people.filter(a => valid(vals[a.user_id])).length;
   const avg = filled ? people.reduce((s, a) => s + (valid(vals[a.user_id]) ? +vals[a.user_id] : 0), 0) / filled : null;
 
@@ -225,11 +226,11 @@ function AssigneeScoring({ task, hint, tone = C.primary, bg = 'var(--wt-tint-pri
   const collect = () => {
     if (!perPerson) {
       const v = vals[TASK_ROW] ?? '';
-      if (v !== '' && !valid(v)) { setErr(t('req_score_range', 'Điểm phải từ 0 đến 10')); return null; }
+      if (v !== '' && !valid(v)) { setErr(t('req_score_range', { max: maxScore, defaultValue: `Điểm phải từ 0 đến ${maxScore}` })); return null; }
       return { score: v === '' ? undefined : +v };
     }
     const bad = people.find(a => !valid(vals[a.user_id]));
-    if (bad) { setErr(t('req_score_missing_person', { name: bad.full_name, defaultValue: `Chưa nhập điểm hợp lệ (0–10) cho ${bad.full_name}` })); return null; }
+    if (bad) { setErr(t('req_score_missing_person', { name: bad.full_name, defaultValue: `Chưa nhập điểm hợp lệ (0–${maxScore}) cho ${bad.full_name}`, max: maxScore })); return null; }
     return { assignee_scores: people.map(a => ({ user_id: a.user_id, score: +vals[a.user_id] })) };
   };
 
@@ -241,7 +242,7 @@ function AssigneeScoring({ task, hint, tone = C.primary, bg = 'var(--wt-tint-pri
       {people.length > 1 && (
         <div className="req-quick" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingBottom: 8, borderBottom: `1px dashed ${border}` }}>
           <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--wt-text-3)', flexBasis: '100%' }}>⚡ {t('req_score_all', 'Chấm nhanh cho tất cả')}:</span>
-          {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (
+          {[...Array(Math.min(maxScore, 10) + 1).keys(), ...(maxScore > 10 ? [maxScore] : [])].map(n => (
             <button key={n} onClick={() => setAll(String(n))} style={{ width: 30, height: 28, borderRadius: 7, border: `1.5px solid ${C.border}`, background: 'var(--wt-surface)', color: 'var(--wt-text-2)', fontSize: 12, fontWeight: 800, cursor: 'pointer' }}>{n}</button>
           ))}
         </div>
@@ -255,10 +256,10 @@ function AssigneeScoring({ task, hint, tone = C.primary, bg = 'var(--wt-tint-pri
               <div style={{ fontSize: 13, fontWeight: 700, color: C.dark, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.full_name}</div>
               {perPerson && <div style={{ marginTop: 2, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><RoleBadge role={a.role} clickable={false} />{!!a.added_late && <span title={t('req_late_added_tip', 'Người này được thêm vào SAU KHI công việc đã nộp')} style={{display:'inline-flex',alignItems:'center',gap:3,padding:'1px 7px',borderRadius:20,background:'var(--wt-tint-danger)',border:'1px solid var(--wt-tint-danger-bd)',color:C.danger,fontSize:10,fontWeight:800,whiteSpace:'nowrap'}}>⚠️ {t('req_late_added', 'Thêm sau khi nộp')}</span>}</div>}
             </div>
-            <input type="number" min="0" max="10" step="0.5" value={vals[a.user_id] ?? ''} onChange={e => setOne(a.user_id, e.target.value)} placeholder="–"
+            <input type="number" min="0" max={maxScore} step="0.5" value={vals[a.user_id] ?? ''} onChange={e => setOne(a.user_id, e.target.value)} placeholder="–"
               style={{ width: 62, textAlign: 'center', border: `2px solid ${valid(vals[a.user_id]) ? tone : 'var(--wt-line-strong)'}`, borderRadius: 9, padding: 5,
                 fontSize: 16, fontWeight: 900, color: tone, background: 'var(--wt-surface)', outline: 'none' }} />
-            <span style={{ fontSize: 12, color: 'var(--wt-text-4)' }}>/10</span>
+            <span style={{ fontSize: 12, color: 'var(--wt-text-4)' }}>/{maxScore}</span>
           </div>
         ))}
       </div>
@@ -1174,6 +1175,7 @@ function CreatePanel({groups,users,canScore=true,ownGroupOnly=false,onClose,onSa
   const [pickQ,setPickQ]=useState('');
   const canPickRole = useAuth(s => s.user?.role==='admin' || !!s.user?.features?.assign_roles);
   const multiMain = useAuth(s => !!s.user?.features?.multi_main);
+  const maxScore = useAuth(s => s.user?.features?.max_score) || 10;
   const [addAs,setAddAs]=useState('main'); // thêm người tiếp theo với vai trò nào
   const hasMainF = form.assignees.some(a=>a.role==='main');
   const pickList = users.filter(u=>u.role!=='admin' && !form.assignees.some(a=>a.user_id===u.id)
@@ -1254,7 +1256,7 @@ function CreatePanel({groups,users,canScore=true,ownGroupOnly=false,onClose,onSa
                 </select>
               </div>
               {canScore&&<div style={{flex:'1 1 100px'}}><label style={FL}>{t('req_score_rating')}</label>
-                <input type="number" min="0" max="10" step="0.5" style={FI} value={form.score}
+                <input type="number" min="0" max={maxScore} step="0.5" style={FI} value={form.score}
                   onChange={e=>s('score',e.target.value)} placeholder="–"/>
               </div>}
             </div>

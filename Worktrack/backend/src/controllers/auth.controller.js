@@ -110,6 +110,7 @@ exports.me = async (req, res) => {
       features: { avatar_upload: require('../config/settings').on('profile.avatar_upload'),
                   assign_roles: require('../config/settings').on('request.assign_roles'),
                   multi_main: require('../config/settings').on('request.multi_main'),
+                  max_score: require('../config/settings').num('request.max_score'),
                   create_score: require('../config/access').hasAny(user, 'req.create_score'), // ô "Điểm dự kiến" khi tạo CV
                   req_flow: require('../config/workflow').req() } } });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }

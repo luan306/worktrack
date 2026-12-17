@@ -10,6 +10,7 @@ import AccessTab from './AccessTab';
 import WorkflowTab from './WorkflowTab';
 
 import { notify } from '../../components/AppToast';
+import { confirmDialog } from '../../components/ConfirmDialog';
 const C = {
   ink: 'var(--wt-ink)', sub: 'var(--wt-text-2)', faint: 'var(--wt-text-3)', mute: 'var(--wt-text-4)',
   surface: 'var(--wt-surface)', surface2: 'var(--wt-surface-2)', canvas: 'var(--wt-canvas)',
@@ -346,6 +347,34 @@ function NumberStepper({ it, busy, onSave }) {
   );
 }
 
+// Dòng dưới ô "Điểm tối đa": đếm CV có điểm vượt trần và nút đưa về trần (đổi dữ liệu → có hộp xác nhận, có ghi log)
+function ScoreClampRow({ max, onDone }) {
+  const [info, setInfo] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api.get('/admin/score-overflow', { cache: false }).then(r => setInfo(r.data.data)).catch(() => {}), []);
+  useEffect(() => { load(); }, [load, max]);
+  if (!info) return null;
+  const total = info.tasks + info.assignees;
+  const run = async () => {
+    if (!(await confirmDialog({ title: `Đưa điểm vượt ${info.max} về ${info.max}?`, kind: 'warning', confirmLabel: 'Đưa về điểm tối đa',
+      text: `${info.tasks} CV và ${info.assignees} điểm của từng người đang cao hơn ${info.max} sẽ được đặt lại thành ${info.max}. Điểm bằng hoặc thấp hơn ${info.max} giữ nguyên. Việc này được ghi vào Lịch sử.` }))) return;
+    setBusy(true);
+    try { await api.post('/admin/score-clamp'); clearApiCache(); await load(); onDone?.(); }
+    catch (e) { notify(e); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 16px', borderTop: `1px solid ${C.lineSoft}`, background: C.canvas }}>
+      <div style={{ flex: 1, fontSize: 12, color: total ? C.warning : C.success, fontWeight: 700 }}>
+        {total ? `⚠️ ${info.tasks} CV (và ${info.assignees} điểm từng người) đang có điểm cao hơn ${info.max}` : `✔ Không có CV nào vượt ${info.max} điểm`}
+      </div>
+      {total > 0 && <button type="button" disabled={busy} onClick={run}
+        style={{ padding: '7px 14px', borderRadius: 9, border: 'none', background: C.warning, color: '#fff', fontSize: 12.5, fontWeight: 800, cursor: busy ? 'wait' : 'pointer', fontFamily: 'inherit' }}>
+        Đưa về điểm tối đa ({info.max})</button>}
+    </div>
+  );
+}
+
 function NotifTab() {
   const [list, setList] = useState(null);
   const [busy, setBusy] = useState('');
@@ -406,6 +435,7 @@ function NotifTab() {
               <span style={{ width: 22, height: 22, borderRadius: '50%', background: '#fff', boxShadow: '0 1px 3px rgba(0,0,0,.25)', transform: `translateX(${it.value ? 24 : 0}px)`, transition: 'transform .15s' }} />
             </button>}
           </div>,
+          it.key === 'request.max_score' && <ScoreClampRow key={'c' + it.key} max={it.value} />,
         ])}
       </div>
     </div>

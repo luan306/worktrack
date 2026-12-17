@@ -400,6 +400,7 @@ exports.setSetting = async (req, res) => {
         description: withReason(`${actorOf(req)} đã đổi "${meta.label}": ${old} → ${n} ${meta.unit || ''}`.trim(), reason),
         metadata: { key, before: old, after: n, reason },
       });
+      if (key === 'request.max_score') req.app.get('io')?.emit('permissions:changed'); // giao diện lấy lại trần điểm
       if (key === 'request.archive_days') require('./requests.controller')._archiveOldCompletedTasks().catch(() => {}); // áp dụng ngay
       return res.json({ success: true, data: settings.list() });
     }
@@ -413,6 +414,34 @@ exports.setSetting = async (req, res) => {
     });
     req.app.get('io')?.emit('permissions:changed'); // giao diện tải lại /auth/me (chấm đỏ "Chờ chấm" của Manager)
     res.json({ success: true, data: settings.list() });
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+};
+
+// ── Điểm CV yêu cầu vượt trần: đếm + đưa về trần (bấm tay, có log) ──
+exports.scoreOverflow = async (req, res) => {
+  try {
+    const max = settings.num('request.max_score');
+    const [[a]] = await db.query('SELECT COUNT(*) n FROM request_tasks WHERE score > ?', [max]);
+    const [[b]] = await db.query('SELECT COUNT(*) n FROM request_task_assignees WHERE score > ?', [max]);
+    res.json({ success: true, data: { max, tasks: a.n, assignees: b.n } });
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+};
+exports.scoreClamp = async (req, res) => {
+  try {
+    const max = settings.num('request.max_score');
+    const [ids] = await db.query('SELECT id, score FROM request_tasks WHERE score > ?', [max]);
+    const [t] = await db.query('UPDATE request_tasks SET score=? WHERE score > ?', [max, max]);
+    const [p] = await db.query('UPDATE request_task_assignees SET score=? WHERE score > ?', [max, max]);
+    cache.clear('req:'); cache.clear('dash:');
+    if (t.affectedRows || p.affectedRows) {
+      await logActivity({
+        actorId: req.user.id, actionType: 'setting_changed', entityType: 'setting',
+        description: `${actorOf(req)} đã đưa điểm CV yêu cầu vượt trần về ${max}: ${t.affectedRows} CV, ${p.affectedRows} điểm của từng người`,
+        metadata: { key: 'request.max_score', max, tasks: ids.map(r => ({ id: r.id, old: r.score })) },
+      });
+      req.app.get('io')?.emit('requests:updated', {});
+    }
+    res.json({ success: true, data: { max, tasks: t.affectedRows, assignees: p.affectedRows } });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 };
 

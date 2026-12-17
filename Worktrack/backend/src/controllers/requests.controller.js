@@ -130,6 +130,9 @@ async function getRecipients(taskId, createdBy) {
 // Auto-archive: CV "Hoàn thành" quá N ngày kể từ lúc Manager DUYỆT (done_at; CV cũ chưa có thì giờ nộp) → "Lưu trữ".
 // N do Admin chỉnh ở Quản trị → ⚙️ Cài đặt ("Tự lưu trữ CV hoàn thành sau", mặc định 6 ngày).
 // Trước đây đếm từ completed_at (lúc NỘP) → Manager duyệt chậm là CV bị lưu trữ gần như ngay sau khi duyệt.
+const maxScore = () => require('../config/settings').num('request.max_score'); // trần điểm (Admin chỉnh)
+const scoreOk = (v) => Number.isFinite(+v) && +v >= 0 && +v <= maxScore();
+const scoreErr = () => `Điểm phải từ 0 đến ${maxScore()}`;
 const archiveDays = () => require('../config/settings').num('request.archive_days');
 const CANCELLED_KEEP_DAYS = 30; // CV đã hủy còn hiện trong danh sách mặc định bao nhiêu ngày
 const ARCHIVE_CHECK_INTERVAL_MS = 60 * 60 * 1000; // mỗi giờ (câu lệnh rất nhẹ)
@@ -327,6 +330,7 @@ exports.create = async (req, res) => {
     }
     // Điểm dự kiến: theo 🔐 Phân quyền "Nhập điểm dự kiến khi tạo CV" (chưa chỉnh → như cũ: mọi người trừ Trợ lý Leader)
     if (!(await access.decide('req.create_score', req.user, {}, req.user.role !== 'assistant'))) score = undefined;
+    if (score !== undefined && score !== null && score !== '' && !scoreOk(score)) return res.status(400).json({ success: false, message: scoreErr() });
 
     const fields = ['title','description','priority','status','created_by','group_id','deadline'];
     const vals   = [title, description||null, priority,
@@ -537,8 +541,8 @@ exports.update = async (req, res) => {
         const a = byId.get(+it.user_id);
         const v = Number(it.score);
         if (!a) return res.status(400).json({ success: false, message: 'Có người không thuộc CV này' });
-        if (it.score === '' || it.score == null || !Number.isFinite(v) || v < 0 || v > 10)
-          return res.status(400).json({ success: false, message: `Điểm của ${a.name} phải từ 0 đến 10` });
+        if (it.score === '' || it.score == null || !scoreOk(v))
+          return res.status(400).json({ success: false, message: `Điểm của ${a.name} phải từ 0 đến ${maxScore()}` });
         perPerson.push({ user_id: a.user_id, name: a.name, role: a.role, score: v });
       }
       if (perPerson.length !== rows.length)
@@ -546,6 +550,7 @@ exports.update = async (req, res) => {
       score = Math.round(perPerson.reduce((s, p) => s + p.score, 0) / perPerson.length * 10) / 10;
     }
 
+    if (score !== undefined && score !== null && score !== '' && !scoreOk(score)) return res.status(400).json({ success: false, message: scoreErr() });
     const scoreChanged = score !== undefined && canScoreT;
 
     // Score do leader/manager/admin (hoặc creator) chấm
@@ -937,6 +942,7 @@ exports.score = async (req, res) => {
   try {
     const { score } = req.body;
     if (score === undefined) return res.status(400).json({ success: false, message: 'score required' });
+    if (!scoreOk(score)) return res.status(400).json({ success: false, message: scoreErr() });
     // Lấy điểm CŨ trước khi ghi đè để log được "cũ → mới"
     const [[[task]], [assignees]] = await Promise.all([
       db.query('SELECT title, score FROM request_tasks WHERE id=?', [req.params.id]),
